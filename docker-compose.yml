@@ -1,0 +1,39 @@
+name: trono
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: trono-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-trono}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trono}
+      POSTGRES_DB: ${POSTGRES_DB:-trono}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - trono-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: trono-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - trono-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  trono-postgres:
+  trono-redis:

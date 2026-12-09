@@ -1,0 +1,28 @@
+# dependências
+node_modules/
+
+# builds
+dist/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# turbo
+.turbo/
+
+# env (apenas .env.example é versionado)
+.env
+.env.local
+.env.*.local
+
+# logs / SO
+npm-debug.log*
+*.log
+.DS_Store
+Thumbs.db
+
+# editores
+.vscode/*
+!.vscode/extensions.json
+.idea/

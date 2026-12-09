@@ -1,0 +1,34 @@
+{
+  "name": "trono",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TRONO — plataforma SaaS multi-tenant e open source de autoatendimento para restaurantes, padarias e lanchonetes.",
+  "license": "AGPL-3.0-or-later",
+  "packageManager": "npm@10.8.1",
+  "engines": {
+    "node": ">=20.9.0",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "clean": "turbo run clean",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "db:generate": "turbo run build --filter=@trono/shared && npm run db:generate -w @trono/database",
+    "db:migrate": "turbo run build --filter=@trono/shared && npm run db:migrate -w @trono/database",
+    "db:push": "turbo run build --filter=@trono/shared && npm run db:push -w @trono/database",
+    "db:seed": "turbo run build --filter=@trono/shared && npm run db:seed -w @trono/database",
+    "db:studio": "npm run db:studio -w @trono/database"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "turbo": "^2.11.14",
+    "typescript": "~6.0.3"
+  }
+}
