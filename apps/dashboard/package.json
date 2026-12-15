@@ -1,0 +1,30 @@
+{
+  "name": "@trono/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dashboard do TRONO (Next.js App Router).",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "node -e \"require('fs').rmSync('.next',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "@trono/shared": "*",
+    "better-auth": "^1.7.30",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "socket.io-client": "^4.8.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "~4.2.4",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "tailwindcss": "~4.2.4",
+    "typescript": "~6.0.3"
+  }
+}

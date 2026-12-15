@@ -1,0 +1,69 @@
+import cors from '@fastify/cors';
+import { createDb } from '@trono/database';
+import Fastify from 'fastify';
+import { Redis } from 'ioredis';
+import { createAuth } from './auth.js';
+import type { AppContext } from './context.js';
+import type { Env } from './env.js';
+import { registerErrorHandler } from './errors.js';
+import { isOriginAllowed } from './origins.js';
+import { createRealtime, registerRealtimeHandlers } from './realtime.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerHealthRoutes } from './routes/health.js';
+import { registerMemberRoutes } from './routes/members.js';
+import { registerMenuRoutes } from './routes/menu.js';
+import { registerOrderRoutes } from './routes/orders.js';
+import { registerPublicRoutes } from './routes/public.js';
+import { registerTenantRoutes } from './routes/tenants.js';
+import { registerTerminalRoutes } from './routes/terminals.js';
+
+/** Monta a aplicação (sem iniciar o listen) — útil para testes. */
+export async function buildApp(env: Env) {
+  const app = Fastify({
+    logger: { level: env.LOG_LEVEL },
+    trustProxy: true,
+  });
+
+  const dbConnection = createDb(env.DATABASE_URL);
+  const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: false });
+  redis.on('error', (err) => app.log.error({ err }, 'redis error'));
+
+  const auth = createAuth(dbConnection.db, env);
+  const realtime = createRealtime({
+    httpServer: app.server,
+    db: dbConnection.db,
+    auth,
+    redis,
+    env,
+    onRedisError: (err) => app.log.error({ err }, 'redis pub/sub error'),
+  });
+
+  const ctx: AppContext = { env, db: dbConnection.db, dbConnection, auth, redis, io: realtime.io };
+
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      cb(null, !origin || isOriginAllowed(origin, env));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  });
+
+  registerErrorHandler(app);
+  registerAuthRoutes(app, ctx);
+  registerHealthRoutes(app, ctx);
+  registerPublicRoutes(app, ctx);
+  registerTenantRoutes(app, ctx);
+  registerTerminalRoutes(app, ctx);
+  registerMemberRoutes(app, ctx);
+  registerMenuRoutes(app, ctx);
+  registerOrderRoutes(app, ctx);
+  registerRealtimeHandlers(ctx);
+
+  app.addHook('onClose', async () => {
+    await realtime.close();
+    redis.disconnect();
+    await dbConnection.close();
+  });
+
+  return { app, ctx };
+}

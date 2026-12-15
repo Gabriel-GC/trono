@@ -1,5 +1,16 @@
 import { z } from 'zod';
-import { ORDER_CHANNELS, ORDER_STATUSES, ROLES } from './enums.js';
+import {
+  ACTOR_SCOPES,
+  BILLING_CYCLES,
+  LEAD_STATUSES,
+  ORDER_CHANNELS,
+  ORDER_STATUSES,
+  PLATFORM_ROLES,
+  TENANT_ROLES,
+  TENANT_STATUSES,
+  TERMINAL_TYPES,
+  USER_SCOPES,
+} from './enums.js';
 
 /**
  * Schemas Zod de ENTRADA (payloads aceitos pela API).
@@ -17,26 +28,150 @@ export const slugSchema = z
 /** Preço em centavos (inteiro, >= 0, até R$ 100.000,00). */
 export const priceCentsSchema = z.number().int().min(0).max(10_000_000);
 
+/** PIN numérico/curto para terminais e saída do modo Kiosk (4 a 12 dígitos/caracteres). */
+export const pinSchema = z
+  .string()
+  .trim()
+  .min(4, 'O PIN deve ter ao menos 4 caracteres')
+  .max(12, 'O PIN deve ter no máximo 12 caracteres')
+  .regex(/^[0-9A-Za-z]+$/, 'Use apenas letras e números no PIN');
+
+/** Código curto de pareamento de terminal (ex.: DEMO-T01). Normalizado em maiúsculas. */
+export const accessCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .min(4)
+  .max(24)
+  .regex(/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/, 'Use apenas letras, números e hífens no código de acesso');
+
+export const userScopeSchema = z.enum(USER_SCOPES);
+export const actorScopeSchema = z.enum(ACTOR_SCOPES);
+export const platformRoleSchema = z.enum(PLATFORM_ROLES);
+export const tenantRoleSchema = z.enum(TENANT_ROLES);
+export const tenantStatusSchema = z.enum(TENANT_STATUSES);
+export const billingCycleSchema = z.enum(BILLING_CYCLES);
+export const terminalTypeSchema = z.enum(TERMINAL_TYPES);
+export const leadStatusSchema = z.enum(LEAD_STATUSES);
+
+// Alias de compatibilidade com a Sprint 1
+export const roleSchema = tenantRoleSchema;
+
+// --- Planos SaaS -------------------------------------------------------------
+export const createPlanSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  slug: slugSchema,
+  description: z.string().trim().min(4).max(400),
+  priceCents: priceCentsSchema,
+  billingCycle: billingCycleSchema.default('MONTHLY'),
+  maxDashboardUsers: z.number().int().min(1).max(1_000),
+  maxConsumerScreens: z.number().int().min(0).max(10_000),
+  maxKdsScreens: z.number().int().min(0).max(1_000),
+  featuresJson: z.array(z.string().trim().min(2).max(160)).max(30).default([]),
+  isFeatured: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().min(0).max(10_000).default(0),
+});
+export type CreatePlanInput = z.input<typeof createPlanSchema>;
+
+export const updatePlanSchema = createPlanSchema.partial();
+export type UpdatePlanInput = z.infer<typeof updatePlanSchema>;
+
 // --- Tenant ------------------------------------------------------------------
 export const createTenantSchema = z.object({
   name: z.string().trim().min(2).max(120),
   slug: slugSchema,
+  planId: idSchema.nullish(),
+  document: z.string().trim().max(32).nullish(),
+  contactPhone: z.string().trim().max(32).nullish(),
+  customMaxConsumerScreens: z.number().int().min(0).max(10_000).nullish(),
+  customMaxKdsScreens: z.number().int().min(0).max(1_000).nullish(),
 });
 export type CreateTenantInput = z.infer<typeof createTenantSchema>;
 
 export const updateTenantSchema = createTenantSchema.partial();
 export type UpdateTenantInput = z.infer<typeof updateTenantSchema>;
 
-// --- Membros -----------------------------------------------------------------
-export const roleSchema = z.enum(ROLES);
+export const updateTenantStatusSchema = z.object({
+  status: tenantStatusSchema,
+  statusReason: z.string().trim().max(300).nullish(),
+});
+export type UpdateTenantStatusInput = z.infer<typeof updateTenantStatusSchema>;
 
+// --- Terminais (Totem / KDS) -------------------------------------------------
+export const createTerminalSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  type: terminalTypeSchema,
+  stationId: idSchema.nullish(),
+  tableOrLabel: z.string().trim().max(60).nullish(),
+  accessCode: accessCodeSchema,
+  pin: pinSchema,
+  isActive: z.boolean().default(true),
+});
+export type CreateTerminalInput = z.input<typeof createTerminalSchema>;
+
+export const updateTerminalSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  stationId: idSchema.nullish(),
+  tableOrLabel: z.string().trim().max(60).nullish(),
+  accessCode: accessCodeSchema.optional(),
+  pin: pinSchema.optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateTerminalInput = z.infer<typeof updateTerminalSchema>;
+
+export const authenticateTerminalSchema = z.object({
+  accessCode: accessCodeSchema,
+  pin: pinSchema,
+  deviceId: z.string().trim().min(6).max(128),
+});
+export type AuthenticateTerminalInput = z.infer<typeof authenticateTerminalSchema>;
+
+export const verifyExitPinSchema = z.object({
+  pin: pinSchema,
+});
+export type VerifyExitPinInput = z.infer<typeof verifyExitPinSchema>;
+
+// --- Leads (Site Institucional) ----------------------------------------------
+export const createLeadSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  businessName: z.string().trim().min(2).max(120),
+  email: z.email().trim().toLowerCase(),
+  phone: z.string().trim().min(8).max(32),
+  interestedPlanId: idSchema.nullish(),
+  message: z.string().trim().max(1_000).nullish(),
+});
+export type CreateLeadInput = z.infer<typeof createLeadSchema>;
+
+export const updateLeadStatusSchema = z.object({
+  status: leadStatusSchema,
+});
+export type UpdateLeadStatusInput = z.infer<typeof updateLeadStatusSchema>;
+
+// --- Auditoria ---------------------------------------------------------------
+export const recordAuditLogSchema = z.object({
+  actorUserId: z.string().trim().min(1).nullish(),
+  actorScope: actorScopeSchema,
+  targetTenantId: idSchema.nullish(),
+  action: z
+    .string()
+    .trim()
+    .min(2)
+    .max(80)
+    .regex(/^[A-Z0-9_]+$/),
+  metadataJson: z.record(z.string(), z.unknown()).default({}),
+  ipAddress: z.string().trim().max(64).nullish(),
+});
+export type RecordAuditLogInput = z.input<typeof recordAuditLogSchema>;
+
+// --- Membros -----------------------------------------------------------------
 export const addMemberSchema = z.object({
   email: z.email().trim().toLowerCase(),
-  role: roleSchema,
+  role: tenantRoleSchema,
 });
 export type AddMemberInput = z.infer<typeof addMemberSchema>;
 
-export const updateMemberSchema = z.object({ role: roleSchema });
+export const updateMemberSchema = z.object({ role: tenantRoleSchema });
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
 
 // --- Categorias --------------------------------------------------------------

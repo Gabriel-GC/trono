@@ -14,6 +14,6 @@ export default defineConfig({
   schema: './src/schema/index.ts',
   out: './drizzle',
   dbCredentials: { url },
-  strict: true,
+  strict: false,
   verbose: true,
 });

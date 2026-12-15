@@ -1,27 +1,74 @@
-import type { Role } from './enums.js';
+import type { PlatformRole, TenantRole } from './enums.js';
 
 /**
- * Matriz de permissões (RBAC) por tenant.
+ * Matriz de permissões (RBAC) por estabelecimento (escopo `TENANT`).
  *
- * A API é a fonte da verdade: todas as rotas verificam `can()` no servidor.
- * O dashboard usa a mesma matriz apenas para esconder ações na interface.
+ * A API é a fonte da verdade: todas as rotas verificam `can()` / `requireTenantRole()`
+ * no servidor. O dashboard usa a mesma matriz apenas para esconder ações na interface.
  */
 export const PERMISSIONS = {
-  'tenant:read': ['OWNER', 'MANAGER', 'KITCHEN'],
-  'tenant:update': ['OWNER'],
-  'members:read': ['OWNER', 'MANAGER'],
-  'members:manage': ['OWNER'],
-  'menu:read': ['OWNER', 'MANAGER', 'KITCHEN'],
-  'menu:manage': ['OWNER', 'MANAGER'],
-  'orders:read': ['OWNER', 'MANAGER', 'KITCHEN'],
-  'orders:create': ['OWNER', 'MANAGER'],
-  'orders:update-status': ['OWNER', 'MANAGER', 'KITCHEN'],
-  'orders:cancel': ['OWNER', 'MANAGER'],
-} as const satisfies Record<string, readonly Role[]>;
+  'tenant:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
+  'tenant:update': ['CLIENT_OWNER'],
+  'members:read': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'members:manage': ['CLIENT_OWNER'],
+  'terminals:read': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'terminals:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'menu:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
+  'menu:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'orders:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
+  'orders:create': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'orders:update-status': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
+  'orders:cancel': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+} as const satisfies Record<string, readonly TenantRole[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
 
-export function can(role: Role | null | undefined, permission: Permission): boolean {
+export function can(role: TenantRole | null | undefined, permission: Permission): boolean {
   if (!role) return false;
-  return (PERMISSIONS[permission] as readonly Role[]).includes(role);
+  return (PERMISSIONS[permission] as readonly TenantRole[]).includes(role);
+}
+
+export function hasTenantRole(
+  role: TenantRole | null | undefined,
+  allowedRoles: readonly TenantRole[],
+): role is TenantRole {
+  return Boolean(role && allowedRoles.includes(role));
+}
+
+/**
+ * Hierarquia e permissões internas da plataforma TRONO (`user.scope === 'PLATFORM'`).
+ */
+export const PLATFORM_ROLE_RANK: Record<PlatformRole, number> = {
+  TRONO_OWNER: 100,
+  TRONO_ADMIN: 80,
+  TRONO_SUPPORT: 50,
+  TRONO_CONTENT: 30,
+};
+
+export const PLATFORM_PERMISSIONS = {
+  'platform:tenants:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+  'platform:tenants:manage': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:tenants:support': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+  'platform:plans:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT', 'TRONO_CONTENT'],
+  'platform:plans:manage': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:leads:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+  'platform:leads:manage': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+  'platform:site:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_CONTENT'],
+  'platform:site:manage': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_CONTENT'],
+  'platform:users:manage': ['TRONO_OWNER'],
+  'platform:audit:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+} as const satisfies Record<string, readonly PlatformRole[]>;
+
+export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
+
+export function canPlatform(role: PlatformRole | null | undefined, permission: PlatformPermission): boolean {
+  if (!role) return false;
+  return (PLATFORM_PERMISSIONS[permission] as readonly PlatformRole[]).includes(role);
+}
+
+export function hasPlatformRole(
+  role: PlatformRole | null | undefined,
+  allowedRoles: readonly PlatformRole[],
+): role is PlatformRole {
+  return Boolean(role && allowedRoles.includes(role));
 }
