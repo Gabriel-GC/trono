@@ -28,6 +28,7 @@ export interface AppContext {
   db: Database;
   dbConnection: DbConnection;
   auth: Auth;
+  adminAuth: Auth;
   redis: Redis;
   io: TronoIo;
 }

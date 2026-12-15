@@ -5,6 +5,7 @@ import type {
   OrderChannel,
   OrderStatus,
   PlatformRole,
+  SiteSectionKey,
   TenantRole,
   TenantStatus,
   TerminalType,
@@ -183,4 +184,136 @@ export interface ApiErrorBody {
   limit?: number;
   inUse?: number;
   resource?: string;
+}
+
+// --- Backoffice Master TRONO (`/api/admin/*`) --------------------------------
+
+export interface AdminClientUsageDTO {
+  dashboardUsers: number;
+  maxDashboardUsers: number;
+  consumerScreens: number;
+  maxConsumerScreens: number;
+  kdsScreens: number;
+  maxKdsScreens: number;
+}
+
+export interface AdminClientSummaryDTO {
+  id: string;
+  name: string;
+  slug: string;
+  status: TenantStatus;
+  statusReason: string | null;
+  document: string | null;
+  contactPhone: string | null;
+  planId: string | null;
+  planName: string | null;
+  planPriceCents: number | null;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  customMaxConsumerScreens: number | null;
+  customMaxKdsScreens: number | null;
+  usage: AdminClientUsageDTO;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminClientUserDTO {
+  membershipId: string;
+  userId: string;
+  name: string;
+  email: string;
+  role: TenantRole;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+}
+
+export interface AdminClientTerminalDTO extends TerminalDTO {
+  stationName: string | null;
+}
+
+export interface AdminClientDetailDTO extends AdminClientSummaryDTO {
+  users: AdminClientUserDTO[];
+  terminals: AdminClientTerminalDTO[];
+}
+
+export interface AdminCreateClientResponseDTO {
+  client: AdminClientSummaryDTO;
+  ownerCredentials: {
+    userId: string;
+    name: string;
+    email: string;
+    temporaryPassword: string;
+    loginPath: string;
+  };
+}
+
+export interface AdminUpdateClientResponseDTO {
+  client: AdminClientSummaryDTO;
+  warnings: string[];
+}
+
+export interface AdminResetPasswordResponseDTO {
+  userId: string;
+  email: string;
+  temporaryPassword: string;
+}
+
+export interface AdminPlatformUserDTO {
+  id: string;
+  name: string;
+  email: string;
+  platformRole: PlatformRole;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminCreatePlatformUserResponseDTO {
+  user: AdminPlatformUserDTO;
+  temporaryPassword: string;
+}
+
+export interface AdminPlanDTO extends PlanDTO {
+  tenantsCount: number;
+}
+
+export interface AdminLeadDTO extends LeadDTO {
+  interestedPlanName: string | null;
+}
+
+export interface AdminSiteContentItemDTO {
+  sectionKey: SiteSectionKey;
+  contentJson: SiteContentMap[SiteSectionKey];
+  updatedByUserId: string | null;
+  updatedByName: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminAuditLogDTO extends AuditLogDTO {
+  actorName: string | null;
+  actorEmail: string | null;
+  actorPlatformRole: PlatformRole | null;
+  targetTenantName: string | null;
+}
+
+export interface AdminAuditLogListDTO {
+  items: AdminAuditLogDTO[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminOverviewDTO {
+  counts: {
+    activeTenants: number;
+    blockedOrSuspendedTenants: number;
+    activeConsumerScreens: number;
+    activeKdsScreens: number;
+    estimatedMrrCents: number;
+    newLeadsCount: number;
+  };
+  recentLeads: AdminLeadDTO[];
+  recentAuditLogs: AdminAuditLogDTO[];
 }

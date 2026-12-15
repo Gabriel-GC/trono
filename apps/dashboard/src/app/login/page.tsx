@@ -1,8 +1,10 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import type { MeDTO } from '@trono/shared';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { api, errorMessage } from '@/lib/api';
 import { getAuthClient } from '@/lib/auth-client';
 import { qk } from '@/lib/queries';
 
@@ -17,14 +19,32 @@ export default function LoginPage() {
     const form = new FormData(e.currentTarget);
     setPending(true);
     setError(null);
+
     const { error } = await getAuthClient().signIn.email({
-      email: String(form.get('email')),
+      email: String(form.get('email')).trim().toLowerCase(),
       password: String(form.get('password')),
     });
-    setPending(false);
-    if (error) return setError(error.message ?? 'Falha no login');
-    await qc.invalidateQueries({ queryKey: qk.me });
-    router.replace('/orders');
+
+    if (error) {
+      setPending(false);
+      return setError(error.message ?? 'Falha no login');
+    }
+
+    try {
+      const me = await api<MeDTO>('/me');
+      if (me.user.scope === 'PLATFORM') {
+        await getAuthClient().signOut();
+        qc.removeQueries({ queryKey: qk.me });
+        setPending(false);
+        return setError('Conta corporativa detectada. Utilize o acesso em /trono-admin/login.');
+      }
+
+      qc.setQueryData(qk.me, me);
+      router.replace('/orders');
+    } catch (err) {
+      setPending(false);
+      setError(errorMessage(err));
+    }
   }
 
   return (
@@ -45,7 +65,7 @@ export default function LoginPage() {
         </button>
       </form>
       <p className="mt-4 text-xs text-gray-600">
-        Acesso exclusivo para estabelecimentos e equipes provisionados pela TRONO.
+        Acesso exclusivo para estabelecimentos provisionados pela TRONO.
       </p>
     </main>
   );

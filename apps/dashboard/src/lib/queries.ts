@@ -33,7 +33,7 @@ export const qk = {
 };
 
 // --- Sessão / tenants ---------------------------------------------------------
-export function useMe() {
+export function useAdminMe() {
   return useQuery({ queryKey: qk.me, queryFn: () => api<MeDTO>('/me'), retry: false });
 }
 

@@ -1,4 +1,4 @@
-import { asc, eq, membership, tenant } from '@trono/database';
+import { asc, eq, membership, tenant } from "@trono/database";
 import {
   createTenantSchema,
   hasPlatformRole,
@@ -8,21 +8,25 @@ import {
   type MeDTO,
   type MyTenantDTO,
   type TenantDTO,
-} from '@trono/shared';
-import type { FastifyInstance } from 'fastify';
-import { z } from 'zod';
-import type { AppContext } from '../context.js';
-import { forbidden, notFound } from '../errors.js';
-import { requireActiveUser, requirePlatformRole, requireTenant } from '../guards.js';
-import { toTenantDTO } from '../mappers.js';
-import { emitTenantStatusChanged } from '../realtime.js';
-import { AuditService } from '../services/audit.js';
+} from "@trono/shared";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import type { AppContext } from "../context.js";
+import { forbidden, notFound } from "../errors.js";
+import {
+  requireActiveUser,
+  requirePlatformRole,
+  requireTenant,
+} from "../guards.js";
+import { toTenantDTO } from "../mappers.js";
+import { emitTenantStatusChanged } from "../realtime.js";
+import { AuditService } from "../services/audit.js";
 
 const paramsSchema = z.object({ id: idSchema });
 
 export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Usuário logado (com escopo/papel) + tenants dos quais é membro. */
-  app.get('/me', async (request): Promise<MeDTO> => {
+  app.get("/me", async (request): Promise<MeDTO> => {
     const dbUser = await requireActiveUser(ctx, request);
     const rows = await ctx.db
       .select({ tenant, role: membership.role })
@@ -31,7 +35,10 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
       .where(eq(membership.userId, dbUser.id))
       .orderBy(asc(tenant.name));
 
-    const tenants: MyTenantDTO[] = rows.map((r) => ({ ...toTenantDTO(r.tenant), role: r.role }));
+    const tenants: MyTenantDTO[] = rows.map((r) => ({
+      ...toTenantDTO(r.tenant),
+      role: r.role,
+    }));
     return {
       user: {
         id: dbUser.id,
@@ -49,14 +56,32 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
    * Criação pública de estabelecimentos desativada: apenas administradores
    * internos da plataforma TRONO (`TRONO_OWNER` / `TRONO_ADMIN`) podem provisionar tenants.
    */
-  app.post('/tenants', async (request, reply) => {
+  app.post("/tenants", async (request, reply) => {
     const dbUser = await requireActiveUser(ctx, request);
-    if (dbUser.scope !== 'PLATFORM' || !hasPlatformRole(dbUser.platformRole, ['TRONO_OWNER', 'TRONO_ADMIN'])) {
+    if (
+      dbUser.scope !== "PLATFORM" ||
+      !hasPlatformRole(dbUser.platformRole, ["TRONO_OWNER", "TRONO_ADMIN"])
+    ) {
       throw forbidden(
-        'O auto-cadastro de estabelecimentos está desativado. Novas contas são provisionadas pela equipe TRONO.',
-        'SELF_SIGNUP_DISABLED',
+        "O auto-cadastro de estabelecimentos está desativado. Novas contas são provisionadas pela equipe TRONO.",
+        "SELF_SIGNUP_DISABLED",
       );
     }
+    /** Usuário logado na sessão corporativa do Backoffice Master (`trono_admin`). */
+    app.get("/api/admin/me", async (request): Promise<MeDTO> => {
+      const dbUser = await requireActiveUser(ctx, request, "admin");
+      return {
+        user: {
+          id: dbUser.id,
+          name: dbUser.name,
+          email: dbUser.email,
+          scope: dbUser.scope,
+          platformRole: dbUser.platformRole,
+          mustChangePassword: dbUser.mustChangePassword,
+        },
+        tenants: [],
+      };
+    });
 
     const input = createTenantSchema.parse(request.body);
     const created = await ctx.db.transaction(async (tx) => {
@@ -72,13 +97,13 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
           customMaxKdsScreens: input.customMaxKdsScreens ?? null,
         })
         .returning();
-      if (!t) throw new Error('Falha ao criar tenant');
+      if (!t) throw new Error("Falha ao criar tenant");
 
       await AuditService.recordAuditLog(tx, {
         actorUserId: dbUser.id,
-        actorScope: 'PLATFORM',
+        actorScope: "PLATFORM",
         targetTenantId: t.id,
-        action: 'TENANT_CREATED',
+        action: "TENANT_CREATED",
         metadataJson: { name: t.name, slug: t.slug, planId: t.planId },
         ipAddress: request.ip,
       });
@@ -89,15 +114,22 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   /** Dados do tenant atual (header x-tenant-id). */
-  app.get('/tenant', async (request): Promise<TenantDTO> => {
-    const { tenantId } = await requireTenant(ctx, request, 'tenant:read');
-    const [t] = await ctx.db.select().from(tenant).where(eq(tenant.id, tenantId));
+  app.get("/tenant", async (request): Promise<TenantDTO> => {
+    const { tenantId } = await requireTenant(ctx, request, "tenant:read");
+    const [t] = await ctx.db
+      .select()
+      .from(tenant)
+      .where(eq(tenant.id, tenantId));
     if (!t) throw notFound();
     return toTenantDTO(t);
   });
 
-  app.patch('/tenant', async (request): Promise<TenantDTO> => {
-    const { tenantId, userId } = await requireTenant(ctx, request, 'tenant:update');
+  app.patch("/tenant", async (request): Promise<TenantDTO> => {
+    const { tenantId, userId } = await requireTenant(
+      ctx,
+      request,
+      "tenant:update",
+    );
     const input = updateTenantSchema.parse(request.body);
     const [t] = await ctx.db
       .update(tenant)
@@ -105,7 +137,9 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.slug !== undefined ? { slug: input.slug } : {}),
         ...(input.document !== undefined ? { document: input.document } : {}),
-        ...(input.contactPhone !== undefined ? { contactPhone: input.contactPhone } : {}),
+        ...(input.contactPhone !== undefined
+          ? { contactPhone: input.contactPhone }
+          : {}),
       })
       .where(eq(tenant.id, tenantId))
       .returning();
@@ -113,9 +147,9 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
 
     await AuditService.recordAuditLog(ctx.db, {
       actorUserId: userId,
-      actorScope: 'TENANT',
+      actorScope: "TENANT",
       targetTenantId: tenantId,
-      action: 'TENANT_UPDATED',
+      action: "TENANT_UPDATED",
       metadataJson: { name: t.name, slug: t.slug },
       ipAddress: request.ip,
     });
@@ -123,49 +157,61 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   // --- Base Plataforma TRONO (pronta para o Marco 3) -------------------------
-  app.get('/api/platform/me', async (request) => {
+  app.get("/api/platform/me", async (request) => {
     const platform = await requirePlatformRole(ctx, request, [
-      'TRONO_OWNER',
-      'TRONO_ADMIN',
-      'TRONO_SUPPORT',
-      'TRONO_CONTENT',
+      "TRONO_OWNER",
+      "TRONO_ADMIN",
+      "TRONO_SUPPORT",
+      "TRONO_CONTENT",
     ]);
     return platform;
   });
 
-  app.patch('/api/platform/tenants/:id/status', async (request): Promise<TenantDTO> => {
-    const platform = await requirePlatformRole(ctx, request, ['TRONO_OWNER', 'TRONO_ADMIN']);
-    const { id } = paramsSchema.parse(request.params);
-    const input = updateTenantStatusSchema.parse(request.body);
-    const reason = input.status === 'ACTIVE' ? null : (input.statusReason ?? null);
+  app.patch(
+    "/api/platform/tenants/:id/status",
+    async (request): Promise<TenantDTO> => {
+      const platform = await requirePlatformRole(ctx, request, [
+        "TRONO_OWNER",
+        "TRONO_ADMIN",
+      ]);
+      const { id } = paramsSchema.parse(request.params);
+      const input = updateTenantStatusSchema.parse(request.body);
+      const reason =
+        input.status === "ACTIVE" ? null : (input.statusReason ?? null);
 
-    const updated = await ctx.db.transaction(async (tx) => {
-      const [t] = await tx
-        .update(tenant)
-        .set({ status: input.status, statusReason: reason })
-        .where(eq(tenant.id, id))
-        .returning();
-      if (!t) throw notFound('Estabelecimento não encontrado');
+      const updated = await ctx.db.transaction(async (tx) => {
+        const [t] = await tx
+          .update(tenant)
+          .set({ status: input.status, statusReason: reason })
+          .where(eq(tenant.id, id))
+          .returning();
+        if (!t) throw notFound("Estabelecimento não encontrado");
 
-      const action =
-        input.status === 'BLOCKED'
-          ? 'TENANT_BLOCKED'
-          : input.status === 'SUSPENDED'
-            ? 'TENANT_SUSPENDED'
-            : 'TENANT_REACTIVATED';
+        const action =
+          input.status === "BLOCKED"
+            ? "TENANT_BLOCKED"
+            : input.status === "SUSPENDED"
+              ? "TENANT_SUSPENDED"
+              : "TENANT_REACTIVATED";
 
-      await AuditService.recordAuditLog(tx, {
-        actorUserId: platform.userId,
-        actorScope: 'PLATFORM',
-        targetTenantId: t.id,
-        action,
-        metadataJson: { status: input.status, statusReason: reason },
-        ipAddress: request.ip,
+        await AuditService.recordAuditLog(tx, {
+          actorUserId: platform.userId,
+          actorScope: "PLATFORM",
+          targetTenantId: t.id,
+          action,
+          metadataJson: { status: input.status, statusReason: reason },
+          ipAddress: request.ip,
+        });
+        return t;
       });
-      return t;
-    });
 
-    emitTenantStatusChanged(ctx.io, updated.id, updated.status, updated.statusReason);
-    return toTenantDTO(updated);
-  });
+      emitTenantStatusChanged(
+        ctx.io,
+        updated.id,
+        updated.status,
+        updated.statusReason,
+      );
+      return toTenantDTO(updated);
+    },
+  );
 }

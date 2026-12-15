@@ -4,18 +4,26 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import type { Env } from './env.js';
 import { isOriginAllowed } from './origins.js';
 
+export interface CreateAuthOptions {
+  basePath?: string;
+  cookiePrefix?: string;
+}
+
 /**
  * Better Auth (self-hosted). Sessões ficam no PostgreSQL (tabela `session`)
  * e são identificadas por cookie httpOnly assinado.
  *
- * O controle de acesso por tenant (OWNER/MANAGER/KITCHEN) NÃO fica no Better
- * Auth: é feito pela tabela `membership` + matriz `PERMISSIONS` (@trono/shared).
+ * Usar `cookiePrefix` distintos (`trono_client` vs `trono_admin`) isola
+ * completamente a sessão de estabelecimentos da sessão do Backoffice Master.
  */
-export function createAuth(db: Database, env: Env) {
+export function createAuth(db: Database, env: Env, opts: CreateAuthOptions = {}) {
+  const basePath = opts.basePath ?? '/api/auth';
+  const cookiePrefix = opts.cookiePrefix ?? 'trono_client';
+
   return betterAuth({
     appName: 'TRONO',
     baseURL: env.BETTER_AUTH_URL,
-    basePath: '/api/auth',
+    basePath,
     secret: env.BETTER_AUTH_SECRET,
     trustedOrigins: (request) => {
       const origins = [...env.CORS_ORIGINS];
@@ -40,6 +48,7 @@ export function createAuth(db: Database, env: Env) {
       updateAge: 60 * 60 * 24, // renova a cada 24h de uso
     },
     advanced: {
+      cookiePrefix,
       useSecureCookies: env.BETTER_AUTH_URL.startsWith('https://'),
     },
   });

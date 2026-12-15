@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiError, errorMessage } from '@/lib/api';
 import { getAuthClient } from '@/lib/auth-client';
-import { useMe } from '@/lib/queries';
+import { useAdminMe } from '@/lib/admin-queries';
 import { disconnectSocket } from '@/lib/socket';
 import { ACTIVE_TENANT_STORAGE_KEY, TenantContext, buildTenantContext, useTenant } from '@/lib/tenant-context';
 import { useRealtime } from '@/lib/use-realtime';
@@ -21,7 +21,7 @@ const NAV: { href: string; label: string; permission: Permission }[] = [
 /** Área autenticada: exige sessão + ao menos um tenant e provê o tenant ativo. */
 export default function AppLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const me = useMe();
+  const me = useAdminMe();
   const [activeId, setActiveId] = useState<string | null>(null);
 
   useEffect(() => {

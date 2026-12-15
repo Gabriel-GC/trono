@@ -49,14 +49,15 @@ export const PLATFORM_PERMISSIONS = {
   'platform:tenants:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
   'platform:tenants:manage': ['TRONO_OWNER', 'TRONO_ADMIN'],
   'platform:tenants:support': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
-  'platform:plans:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT', 'TRONO_CONTENT'],
-  'platform:plans:manage': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:plans:read': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:plans:manage': ['TRONO_OWNER'],
   'platform:leads:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
   'platform:leads:manage': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
   'platform:site:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_CONTENT'],
   'platform:site:manage': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_CONTENT'],
-  'platform:users:manage': ['TRONO_OWNER'],
-  'platform:audit:read': ['TRONO_OWNER', 'TRONO_ADMIN', 'TRONO_SUPPORT'],
+  'platform:users:read': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:users:manage': ['TRONO_OWNER', 'TRONO_ADMIN'],
+  'platform:audit:read': ['TRONO_OWNER', 'TRONO_ADMIN'],
 } as const satisfies Record<string, readonly PlatformRole[]>;
 
 export type PlatformPermission = keyof typeof PLATFORM_PERMISSIONS;
@@ -71,4 +72,18 @@ export function hasPlatformRole(
   allowedRoles: readonly PlatformRole[],
 ): role is PlatformRole {
   return Boolean(role && allowedRoles.includes(role));
+}
+
+/**
+ * Define se um usuário interno da TRONO pode criar/editar/resetar/desativar outro papel interno.
+ * - `TRONO_OWNER`: pode gerenciar todos os papéis (respeitando a trava do último owner ativo).
+ * - `TRONO_ADMIN`: pode gerenciar apenas papéis abaixo dele (`TRONO_SUPPORT` e `TRONO_CONTENT`).
+ */
+export function canManagePlatformRole(actorRole: PlatformRole | null | undefined, targetRole: PlatformRole): boolean {
+  if (!actorRole) return false;
+  if (actorRole === 'TRONO_OWNER') return true;
+  if (actorRole === 'TRONO_ADMIN') {
+    return PLATFORM_ROLE_RANK[targetRole] < PLATFORM_ROLE_RANK[actorRole];
+  }
+  return false;
 }

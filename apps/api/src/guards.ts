@@ -28,19 +28,30 @@ export interface ActiveUserRecord {
   isActive: boolean;
 }
 
-/** Exige sessão válida do Better Auth (cookie) e rejeita tokens de terminal. */
-export async function requireSession(ctx: AppContext, request: FastifyRequest): Promise<AuthSession> {
+export type AuthScopeKind = 'client' | 'admin';
+
+/** Exige sessão válida do Better Auth (cookie isolado por escopo) e rejeita tokens de terminal. */
+export async function requireSession(
+  ctx: AppContext,
+  request: FastifyRequest,
+  kind: AuthScopeKind = 'client',
+): Promise<AuthSession> {
   if (extractTerminalToken(request.headers)) {
     throw forbidden('Terminais não podem acessar rotas de usuários', 'TERMINAL_FORBIDDEN');
   }
-  const session = await ctx.auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+  const authInstance = kind === 'admin' ? ctx.adminAuth : ctx.auth;
+  const session = await authInstance.api.getSession({ headers: fromNodeHeaders(request.headers) });
   if (!session) throw unauthorized();
   return session;
 }
 
 /** Carrega os atributos atualizados do usuário autenticado diretamente do PostgreSQL. */
-export async function requireActiveUser(ctx: AppContext, request: FastifyRequest): Promise<ActiveUserRecord> {
-  const session = await requireSession(ctx, request);
+export async function requireActiveUser(
+  ctx: AppContext,
+  request: FastifyRequest,
+  kind: AuthScopeKind = 'client',
+): Promise<ActiveUserRecord> {
+  const session = await requireSession(ctx, request, kind);
   const [dbUser] = await ctx.db
     .select({
       id: user.id,
@@ -78,14 +89,14 @@ export async function findMembershipWithTenantStatus(ctx: AppContext, userId: st
 
 /**
  * Guard exclusivo da equipe interna TRONO (`user.scope === 'PLATFORM'`).
- * Qualquer usuário `TENANT` ou terminal recebe `HTTP 403`.
+ * Valida exclusivamente a sessão corporativa (`trono_admin`).
  */
 export async function requirePlatformRole(
   ctx: AppContext,
   request: FastifyRequest,
   allowedRoles: readonly PlatformRole[],
 ): Promise<PlatformContext> {
-  const dbUser = await requireActiveUser(ctx, request);
+  const dbUser = await requireActiveUser(ctx, request, 'admin');
   if (dbUser.scope !== 'PLATFORM' || !hasPlatformRole(dbUser.platformRole, allowedRoles)) {
     throw forbidden('Acesso restrito à equipe da plataforma TRONO');
   }
@@ -94,14 +105,14 @@ export async function requirePlatformRole(
 
 /**
  * Guard exclusivo de usuários de estabelecimento (`user.scope === 'TENANT'`).
- * Valida vínculo com o tenant (`x-tenant-id`), papel permitido e se `tenant.status === 'ACTIVE'`.
+ * Valida exclusivamente a sessão do cliente (`trono_client`).
  */
 export async function requireTenantRole(
   ctx: AppContext,
   request: FastifyRequest,
   allowedRoles: readonly TenantRole[],
 ): Promise<TenantContext> {
-  const dbUser = await requireActiveUser(ctx, request);
+  const dbUser = await requireActiveUser(ctx, request, 'client');
   if (dbUser.scope !== 'TENANT') {
     throw forbidden('Esta rota é exclusiva para usuários de estabelecimentos');
   }

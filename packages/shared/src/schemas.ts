@@ -244,3 +244,78 @@ export const listOrdersQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
 export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
+
+// --- Backoffice Master TRONO (`/api/admin/*`) --------------------------------
+
+export const adminListClientsQuerySchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  status: tenantStatusSchema.optional(),
+  planId: idSchema.optional(),
+});
+export type AdminListClientsQuery = z.infer<typeof adminListClientsQuerySchema>;
+
+export const adminCreateClientSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: slugSchema,
+  planId: idSchema,
+  document: z.string().trim().max(32).nullish(),
+  contactPhone: z.string().trim().max(32).nullish(),
+  kioskExitPin: pinSchema.optional(),
+  customMaxConsumerScreens: z.number().int().min(0).max(10_000).nullish(),
+  customMaxKdsScreens: z.number().int().min(0).max(1_000).nullish(),
+  ownerName: z.string().trim().min(2).max(120),
+  ownerEmail: z.email().trim().toLowerCase(),
+  ownerPassword: z.string().min(8).max(128).optional(),
+  createDefaultStation: z.boolean().default(true),
+  leadId: idSchema.nullish(),
+});
+export type AdminCreateClientInput = z.input<typeof adminCreateClientSchema>;
+
+export const adminUpdateClientSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  slug: slugSchema.optional(),
+  planId: idSchema.nullish(),
+  document: z.string().trim().max(32).nullish(),
+  contactPhone: z.string().trim().max(32).nullish(),
+  kioskExitPin: pinSchema.optional(),
+  customMaxConsumerScreens: z.number().int().min(0).max(10_000).nullish(),
+  customMaxKdsScreens: z.number().int().min(0).max(1_000).nullish(),
+});
+export type AdminUpdateClientInput = z.infer<typeof adminUpdateClientSchema>;
+
+export const adminResetClientPasswordSchema = z.object({
+  userId: z.string().trim().min(1).optional(),
+});
+export type AdminResetClientPasswordInput = z.infer<typeof adminResetClientPasswordSchema>;
+
+export const adminCreatePlatformUserSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.email().trim().toLowerCase(),
+  platformRole: platformRoleSchema,
+  password: z.string().min(8).max(128).optional(),
+});
+export type AdminCreatePlatformUserInput = z.infer<typeof adminCreatePlatformUserSchema>;
+
+export const adminUpdatePlatformUserSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  platformRole: platformRoleSchema.optional(),
+  isActive: z.boolean().optional(),
+});
+export type AdminUpdatePlatformUserInput = z.infer<typeof adminUpdatePlatformUserSchema>;
+
+export const adminListLeadsQuerySchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  status: leadStatusSchema.optional(),
+});
+export type AdminListLeadsQuery = z.infer<typeof adminListLeadsQuerySchema>;
+
+export const adminListAuditQuerySchema = z.object({
+  action: z.string().trim().max(80).optional(),
+  actorUserId: z.string().trim().max(128).optional(),
+  targetTenantId: idSchema.optional(),
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type AdminListAuditQuery = z.infer<typeof adminListAuditQuerySchema>;

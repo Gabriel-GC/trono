@@ -1,21 +1,15 @@
 import type { FastifyInstance } from 'fastify';
+import type { Auth } from '../auth.js';
 import type { AppContext } from '../context.js';
 import { forbidden } from '../errors.js';
 
-/**
- * Encaminha /api/auth/* para o handler Fetch do Better Auth
- * (sign-in, sign-out, get-session, etc.).
- *
- * O auto-cadastro público (`/api/auth/sign-up/*`) está desativado: contas de
- * clientes e equipe são provisionadas exclusivamente pela plataforma TRONO.
- */
-export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
+function mountAuthHandler(app: FastifyInstance, ctx: AppContext, basePath: string, authInstance: Auth) {
   app.route({
     method: ['GET', 'POST'],
-    url: '/api/auth/*',
+    url: `${basePath}/*`,
     async handler(request, reply) {
       const pathname = request.url.split('?')[0] ?? '';
-      if (request.method === 'POST' && pathname.startsWith('/api/auth/sign-up')) {
+      if (request.method === 'POST' && pathname.startsWith(`${basePath}/sign-up`)) {
         throw forbidden(
           'O auto-cadastro público está desativado. Novas contas são provisionadas pela equipe TRONO.',
           'SELF_SIGNUP_DISABLED',
@@ -34,7 +28,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
       }
 
       const hasBody = request.method !== 'GET' && request.body !== undefined && request.body !== null;
-      const response = await ctx.auth.handler(
+      const response = await authInstance.handler(
         new Request(url, {
           method: request.method,
           headers,
@@ -52,4 +46,13 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
       return reply.send(response.body ? await response.text() : null);
     },
   });
+}
+
+/**
+ * Encaminha `/api/auth/*` (Área do Cliente) e `/api/admin-auth/*` (Backoffice Master)
+ * para suas respectivas instâncias isoladas do Better Auth.
+ */
+export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext) {
+  mountAuthHandler(app, ctx, '/api/auth', ctx.auth);
+  mountAuthHandler(app, ctx, '/api/admin-auth', ctx.adminAuth);
 }
