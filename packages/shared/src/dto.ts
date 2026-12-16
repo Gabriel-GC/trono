@@ -317,3 +317,136 @@ export interface AdminOverviewDTO {
   recentLeads: AdminLeadDTO[];
   recentAuditLogs: AdminAuditLogDTO[];
 }
+
+// --- Área do Cliente-TRONO (Marco 4: Equipe, Telas, Praças, Excel e Financeiro) ---
+
+export interface StationDTO {
+  id: string;
+  name: string;
+  position: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamMemberDTO extends MemberDTO {
+  isActive: boolean;
+  mustChangePassword: boolean;
+}
+
+export interface TeamSummaryDTO {
+  members: TeamMemberDTO[];
+  limits: {
+    planName: string | null;
+    usedDashboardUsers: number;
+    maxDashboardUsers: number;
+    exceeded: boolean;
+  };
+}
+
+export interface CreateTeamMemberResponseDTO {
+  member: TeamMemberDTO;
+  temporaryPassword: string;
+}
+
+export interface ResetTeamMemberPasswordResponseDTO {
+  userId: string;
+  email: string;
+  temporaryPassword: string;
+}
+
+export interface ScreenLimitMetricDTO {
+  active: number;
+  max: number;
+  exceeded: boolean;
+}
+
+export interface ScreenDTO extends TerminalDTO {
+  stationName: string | null;
+}
+
+export interface ScreensSummaryDTO {
+  screens: ScreenDTO[];
+  stations: StationDTO[];
+  hasKioskExitPin: boolean;
+  limits: {
+    planName: string | null;
+    consumer: ScreenLimitMetricDTO;
+    kds: ScreenLimitMetricDTO;
+  };
+}
+
+export interface CreateScreenResponseDTO {
+  screen: ScreenDTO;
+  pairing: {
+    accessCode: string;
+    pin: string;
+    loginPath: string;
+  };
+}
+
+export interface MenuImportPreviewRowDTO {
+  rowNumber: number;
+  categoryName: string;
+  productName: string;
+  description: string | null;
+  priceCents: number | null;
+  stationName: string | null;
+  isAvailable: boolean;
+  action: 'CREATE' | 'UPDATE' | 'ERROR';
+  errors: string[];
+}
+
+export interface MenuImportPreviewDTO {
+  fileName: string;
+  totalRows: number;
+  validRows: number;
+  createCount: number;
+  updateCount: number;
+  errorCount: number;
+  missingCategories: string[];
+  missingStations: string[];
+  rows: MenuImportPreviewRowDTO[];
+}
+
+export interface MenuImportCommitResponseDTO {
+  createdCategories: number;
+  createdStations: number;
+  createdProducts: number;
+  updatedProducts: number;
+  skippedErrors: number;
+}
+
+export interface FinanceSeriesPointDTO {
+  key: string;
+  label: string;
+  revenueCents: number;
+  ordersCount: number;
+}
+
+export interface FinanceCategoryMetricDTO {
+  categoryName: string;
+  revenueCents: number;
+  itemsSold: number;
+}
+
+export interface FinanceTopProductDTO {
+  productName: string;
+  quantitySold: number;
+  revenueCents: number;
+  sharePercent: number;
+}
+
+export interface FinanceSummaryDTO {
+  from: string;
+  to: string;
+  granularity: 'hour' | 'day';
+  grossRevenueCents: number;
+  validOrdersCount: number;
+  averageTicketCents: number;
+  canceledOrdersCount: number;
+  canceledRevenueCents: number;
+  revenueSeries: FinanceSeriesPointDTO[];
+  revenueByCategory: FinanceCategoryMetricDTO[];
+  topProducts: FinanceTopProductDTO[];
+}

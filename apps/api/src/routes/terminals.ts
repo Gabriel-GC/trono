@@ -1,12 +1,18 @@
-import { and, asc, eq, station, tenant, terminal } from '@trono/database';
+import { randomBytes } from 'node:crypto';
+import { and, asc, eq, plan, station, tenant, terminal } from '@trono/database';
 import {
   authenticateTerminalSchema,
-  createTerminalSchema,
+  createScreenSchema,
+  getEffectiveTenantLimits,
   idSchema,
   updateTerminalSchema,
   verifyExitPinSchema,
+  type CreateScreenResponseDTO,
+  type ScreenDTO,
+  type ScreensSummaryDTO,
   type TerminalAuthResponseDTO,
   type TerminalDTO,
+  type TerminalType,
 } from '@trono/shared';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import type { FastifyInstance } from 'fastify';
@@ -21,6 +27,17 @@ import { PlanLimitsService } from '../services/plan-limits.js';
 import { signTerminalToken, terminalDeviceRedisKey } from '../terminal-token.js';
 
 const paramsSchema = z.object({ id: idSchema });
+
+function generateAccessCode(tenantSlug: string, type: TerminalType): string {
+  const prefix = tenantSlug
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 4)
+    .padEnd(3, 'X');
+  const kind = type === 'CONSUMER' ? 'T' : 'K';
+  const suffix = randomBytes(2).toString('hex').toUpperCase();
+  return `${prefix}-${kind}${suffix}`;
+}
 
 export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
   /**
@@ -161,7 +178,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
     return requireTerminalAuth(ctx, request, 'KDS');
   });
 
-  // --- Gestão de Terminais pelo Estabelecimento (protegida por PlanLimitsService) ---
+  // --- Gestão de Telas pelo Estabelecimento (protegida por PlanLimitsService) ---
   app.get('/api/terminals', async (request): Promise<TerminalDTO[]> => {
     const { tenantId } = await requireTenantRole(ctx, request, ['CLIENT_OWNER', 'CLIENT_MANAGER']);
     const rows = await ctx.db
@@ -172,23 +189,119 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
     return rows.map(toTerminalDTO);
   });
 
-  app.post('/api/terminals', async (request, reply) => {
+  /** Resumo completo de telas + praças + limites do plano (usado em `/screens` e Visão Geral). */
+  app.get('/api/terminals/summary', async (request): Promise<ScreensSummaryDTO> => {
+    const { tenantId } = await requireTenantRole(ctx, request, ['CLIENT_OWNER', 'CLIENT_MANAGER']);
+
+    const [[tenantRow], screenRows, stationRows] = await Promise.all([
+      ctx.db
+        .select({
+          planId: tenant.planId,
+          kioskExitPinHash: tenant.kioskExitPinHash,
+          customMaxConsumerScreens: tenant.customMaxConsumerScreens,
+          customMaxKdsScreens: tenant.customMaxKdsScreens,
+        })
+        .from(tenant)
+        .where(eq(tenant.id, tenantId))
+        .limit(1),
+      ctx.db
+        .select({ terminal, stationName: station.name })
+        .from(terminal)
+        .leftJoin(station, eq(station.id, terminal.stationId))
+        .where(eq(terminal.tenantId, tenantId))
+        .orderBy(asc(terminal.type), asc(terminal.name)),
+      ctx.db
+        .select()
+        .from(station)
+        .where(and(eq(station.tenantId, tenantId), eq(station.isActive, true)))
+        .orderBy(asc(station.position), asc(station.name)),
+    ]);
+
+    if (!tenantRow) throw notFound('Estabelecimento não encontrado');
+
+    const [planRow] = tenantRow.planId
+      ? await ctx.db.select().from(plan).where(eq(plan.id, tenantRow.planId)).limit(1)
+      : [undefined];
+
+    const limits = getEffectiveTenantLimits(tenantRow, planRow);
+    const screens: ScreenDTO[] = screenRows.map((row) => ({
+      ...toTerminalDTO(row.terminal),
+      stationName: row.stationName ?? null,
+    }));
+
+    const activeConsumer = screens.filter((s) => s.isActive && s.type === 'CONSUMER').length;
+    const activeKds = screens.filter((s) => s.isActive && s.type === 'KDS').length;
+
+    return {
+      screens,
+      stations: stationRows.map((st) => ({
+        id: st.id,
+        name: st.name,
+        position: st.position,
+        isActive: st.isActive,
+        createdAt: st.createdAt.toISOString(),
+        updatedAt: st.updatedAt.toISOString(),
+      })),
+      hasKioskExitPin: Boolean(tenantRow.kioskExitPinHash),
+      limits: {
+        planName: planRow?.name ?? null,
+        consumer: {
+          active: activeConsumer,
+          max: limits.maxConsumerScreens,
+          exceeded: activeConsumer > limits.maxConsumerScreens,
+        },
+        kds: {
+          active: activeKds,
+          max: limits.maxKdsScreens,
+          exceeded: activeKds > limits.maxKdsScreens,
+        },
+      },
+    };
+  });
+
+  app.post('/api/terminals', async (request, reply): Promise<CreateScreenResponseDTO> => {
     const { tenantId, userId } = await requireTenantRole(ctx, request, ['CLIENT_OWNER', 'CLIENT_MANAGER']);
-    const input = createTerminalSchema.parse(request.body);
+    const input = createScreenSchema.parse(request.body);
     const pinHash = await hashPassword(input.pin);
 
     const created = await ctx.db.transaction(async (tx) => {
+      const [tRow] = await tx
+        .select({ slug: tenant.slug })
+        .from(tenant)
+        .where(eq(tenant.id, tenantId))
+        .limit(1);
+      if (!tRow) throw notFound('Estabelecimento não encontrado');
+
+      let stationName: string | null = null;
       if (input.stationId) {
         const [st] = await tx
-          .select({ id: station.id })
+          .select({ id: station.id, name: station.name })
           .from(station)
           .where(and(eq(station.id, input.stationId), eq(station.tenantId, tenantId)))
           .limit(1);
         if (!st) throw badRequest('Praça inválida para este estabelecimento');
+        stationName = st.name;
       }
 
       if (input.isActive) {
         await PlanLimitsService.assertCanAddTerminal(tx, tenantId, input.type);
+      }
+
+      let accessCode = input.accessCode;
+      if (!accessCode) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidate = generateAccessCode(tRow.slug, input.type);
+          const [exists] = await tx
+            .select({ id: terminal.id })
+            .from(terminal)
+            .where(eq(terminal.accessCode, candidate))
+            .limit(1);
+          if (!exists) {
+            accessCode = candidate;
+            break;
+          }
+        }
+        if (!accessCode) throw new Error('Falha ao gerar código único de acesso para a tela');
       }
 
       const [t] = await tx
@@ -197,9 +310,9 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
           tenantId,
           name: input.name,
           type: input.type,
-          stationId: input.stationId ?? null,
-          tableOrLabel: input.tableOrLabel ?? null,
-          accessCode: input.accessCode,
+          stationId: input.type === 'KDS' ? (input.stationId ?? null) : null,
+          tableOrLabel: input.type === 'CONSUMER' ? (input.tableOrLabel ?? null) : null,
+          accessCode,
           pinHash,
           isActive: input.isActive,
         })
@@ -215,10 +328,20 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
         ipAddress: request.ip,
       });
 
-      return t;
+      return { row: t, stationName };
     });
 
-    return reply.status(201).send(toTerminalDTO(created));
+    return reply.status(201).send({
+      screen: {
+        ...toTerminalDTO(created.row),
+        stationName: created.stationName,
+      },
+      pairing: {
+        accessCode: created.row.accessCode,
+        pin: input.pin,
+        loginPath: '/screen-login',
+      },
+    });
   });
 
   app.patch('/api/terminals/:id', async (request): Promise<TerminalDTO> => {
@@ -290,5 +413,62 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
     }
 
     return toTerminalDTO(updated);
+  });
+
+  /** Desvincula o dispositivo pareado em uma tela sem apagá-la (útil ao trocar um tablet/TV). */
+  app.post('/api/terminals/:id/revoke', async (request): Promise<TerminalDTO> => {
+    const { tenantId, userId } = await requireTenantRole(ctx, request, ['CLIENT_OWNER', 'CLIENT_MANAGER']);
+    const { id } = paramsSchema.parse(request.params);
+
+    const [updated] = await ctx.db
+      .update(terminal)
+      .set({ activeDeviceId: null })
+      .where(and(eq(terminal.id, id), eq(terminal.tenantId, tenantId)))
+      .returning();
+
+    if (!updated) throw notFound('Terminal não encontrado');
+
+    await ctx.redis.del(terminalDeviceRedisKey(id));
+    emitTerminalRevoked(ctx.io, tenantId, id, 'Dispositivo desvinculado pelo painel do estabelecimento');
+
+    await AuditService.recordAuditLog(ctx.db, {
+      actorUserId: userId,
+      actorScope: 'TENANT',
+      targetTenantId: tenantId,
+      action: 'TERMINAL_REVOKED',
+      metadataJson: { terminalId: id, accessCode: updated.accessCode, reason: 'MANUAL_REVOKE' },
+      ipAddress: request.ip,
+    });
+
+    return toTerminalDTO(updated);
+  });
+
+  /** Exclui definitivamente um terminal (revogando a sessão antes, se conectado). */
+  app.delete('/api/terminals/:id', async (request, reply) => {
+    const { tenantId, userId } = await requireTenantRole(ctx, request, ['CLIENT_OWNER', 'CLIENT_MANAGER']);
+    const { id } = paramsSchema.parse(request.params);
+
+    const [deleted] = await ctx.db
+      .delete(terminal)
+      .where(and(eq(terminal.id, id), eq(terminal.tenantId, tenantId)))
+      .returning();
+
+    if (!deleted) throw notFound('Terminal não encontrado');
+
+    await ctx.redis.del(terminalDeviceRedisKey(id));
+    if (deleted.activeDeviceId) {
+      emitTerminalRevoked(ctx.io, tenantId, id, 'Terminal removido pelo painel do estabelecimento');
+    }
+
+    await AuditService.recordAuditLog(ctx.db, {
+      actorUserId: userId,
+      actorScope: 'TENANT',
+      targetTenantId: tenantId,
+      action: 'TERMINAL_DELETED',
+      metadataJson: { terminalId: id, name: deleted.name, accessCode: deleted.accessCode },
+      ipAddress: request.ip,
+    });
+
+    return reply.status(204).send();
   });
 }

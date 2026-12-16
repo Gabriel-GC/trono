@@ -1,116 +1,663 @@
 'use client';
 
-import { ROLES, ROLE_LABELS, type Role } from '@trono/shared';
+import {
+  ROLES,
+  ROLE_LABELS,
+  canManageTenantRole,
+  type Role,
+  type TeamMemberDTO,
+} from '@trono/shared';
 import { useState, type FormEvent } from 'react';
 import { errorMessage } from '@/lib/api';
-import { useAddMember, useMe, useMembers, useRemoveMember, useUpdateMemberRole } from '@/lib/queries';
+import {
+  useCreateTeamMember,
+  useMe,
+  useRemoveMember,
+  useResetTeamMemberPassword,
+  useTeamSummary,
+  useUpdateTeamMember,
+} from '@/lib/queries';
 import { useTenant } from '@/lib/tenant-context';
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export default function TeamPage() {
-  const { can } = useTenant();
+  const { tenant, can } = useTenant();
   const me = useMe();
-  const members = useMembers();
-  const updateRole = useUpdateMemberRole();
-  const remove = useRemoveMember();
+  const canRead = can('members:read');
   const canManage = can('members:manage');
 
-  if (!can('members:read')) return <p className="text-sm text-gray-600">Sem permissão para ver a equipe.</p>;
-  if (members.isPending) return <p className="text-sm text-gray-600">Carregando...</p>;
-  if (members.error) return <p className="text-sm text-red-700">{errorMessage(members.error)}</p>;
+  const summaryQuery = useTeamSummary(canRead);
+  const updateMember = useUpdateTeamMember();
+  const resetPassword = useResetTeamMemberPassword();
+  const removeMember = useRemoveMember();
 
-  const error = updateRole.error ?? remove.error;
+  const [search, setSearch] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<TeamMemberDTO | null>(null);
+  const [credentialsModal, setCredentialsModal] = useState<{
+    title: string;
+    email: string;
+    temporaryPassword: string;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  if (!canRead) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+        Seu perfil ({ROLE_LABELS[tenant.role]}) não possui permissão para acessar a gestão de equipe.
+      </div>
+    );
+  }
+
+  if (summaryQuery.isPending) {
+    return (
+      <div className="space-y-4">
+        <div className="h-24 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
+        <div className="h-64 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
+      </div>
+    );
+  }
+
+  if (summaryQuery.isError) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+        Erro ao carregar equipe: {errorMessage(summaryQuery.error)}
+      </div>
+    );
+  }
+
+  const { members, limits } = summaryQuery.data;
+  const currentUserId = me.data?.user.id ?? '';
+  const manageableRoles = ROLES.filter((r) => canManageTenantRole(tenant.role, r));
+  const atLimit = limits.usedDashboardUsers >= limits.maxDashboardUsers;
+  const usagePct =
+    limits.maxDashboardUsers > 0
+      ? Math.min(100, Math.round((limits.usedDashboardUsers / limits.maxDashboardUsers) * 100))
+      : 100;
+
+  const filteredMembers = members.filter((m) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
+  });
+
+  async function handleToggleActive(member: TeamMemberDTO) {
+    const label = member.isActive ? 'desativar' : 'reativar';
+    if (!window.confirm(`Deseja ${label} o acesso de ${member.name} (${member.email})?`)) return;
+    setBanner(null);
+    try {
+      await updateMember.mutateAsync({
+        id: member.id,
+        input: { isActive: !member.isActive },
+      });
+      setBanner({
+        type: 'success',
+        text: `Funcionário ${member.name} ${member.isActive ? 'desativado' : 'reativado'} com sucesso.`,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: errorMessage(err) });
+    }
+  }
+
+  async function handleReset(member: TeamMemberDTO) {
+    if (
+      !window.confirm(
+        `Gerar nova senha temporária para ${member.name}? As sessões ativas serão encerradas.`,
+      )
+    ) {
+      return;
+    }
+    setBanner(null);
+    try {
+      const res = await resetPassword.mutateAsync(member.id);
+      setCopied(false);
+      setCredentialsModal({
+        title: `Nova senha temporária — ${member.name}`,
+        email: res.email,
+        temporaryPassword: res.temporaryPassword,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: errorMessage(err) });
+    }
+  }
+
+  async function handleRemove(member: TeamMemberDTO) {
+    if (!window.confirm(`Remover ${member.name} do estabelecimento ${tenant.name}?`)) return;
+    setBanner(null);
+    try {
+      await removeMember.mutateAsync(member.id);
+      setBanner({ type: 'success', text: `${member.name} removido da equipe.` });
+    } catch (err) {
+      setBanner({ type: 'error', text: errorMessage(err) });
+    }
+  }
+
+  async function handleCopyCredentials() {
+    if (!credentialsModal) return;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const text = [
+      `Acesso TRONO — ${tenant.name}`,
+      `Link de login: ${origin}/login`,
+      `E-mail: ${credentialsModal.email}`,
+      `Senha temporária: ${credentialsModal.temporaryPassword}`,
+      'Obs.: No primeiro acesso, defina uma nova senha pessoal.',
+    ].join('\n');
+    const ok = await copyText(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    }
+  }
 
   return (
     <div className="space-y-6">
-      <h1 className="text-xl font-bold">Equipe</h1>
-      {canManage && <AddMemberForm />}
-      {error && <p className="text-sm text-red-700">{errorMessage(error)}</p>}
-      <table className="w-full border border-gray-200 bg-white text-sm">
-        <thead className="bg-gray-100 text-left">
-          <tr>
-            <th className="p-2">Nome</th>
-            <th className="p-2">E-mail</th>
-            <th className="p-2">Papel</th>
-            {canManage && <th className="p-2" />}
-          </tr>
-        </thead>
-        <tbody>
-          {members.data.map((m) => (
-            <tr key={m.id} className="border-t border-gray-200">
-              <td className="p-2">
-                {m.name} {m.userId === me.data?.user.id && <span className="text-gray-500">(você)</span>}
-              </td>
-              <td className="p-2">{m.email}</td>
-              <td className="p-2">
-                {canManage ? (
-                  <select
-                    className="input w-auto"
-                    value={m.role}
-                    disabled={updateRole.isPending}
-                    onChange={(e) => updateRole.mutate({ id: m.id, role: e.target.value as Role })}
-                  >
-                    {ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {ROLE_LABELS[r]}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  ROLE_LABELS[m.role]
-                )}
-              </td>
-              {canManage && (
-                <td className="p-2 text-right">
-                  <button
-                    className="btn-danger"
-                    disabled={remove.isPending}
-                    onClick={() => {
-                      if (confirm(`Remover ${m.name} do estabelecimento?`)) remove.mutate(m.id);
-                    }}
-                  >
-                    Remover
-                  </button>
-                </td>
-              )}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#0B1320]">Equipe do Estabelecimento</h1>
+          <p className="mt-1 text-sm text-[#475467]">
+            Cadastre gerentes e operadores com acesso controlado conforme o plano contratado.
+          </p>
+        </div>
+
+        {canManage && (
+          <button
+            type="button"
+            disabled={atLimit}
+            title={
+              atLimit
+                ? `Limite do plano atingido (${limits.usedDashboardUsers}/${limits.maxDashboardUsers} usuários ativos)`
+                : 'Cadastrar novo funcionário'
+            }
+            onClick={() => setCreateOpen(true)}
+            className="rounded-lg bg-[#C5A059] px-4 py-2.5 text-sm font-bold text-[#0B1320] shadow-sm transition hover:bg-[#B08D47] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            + Novo Funcionário
+          </button>
+        )}
+      </div>
+
+      {/* Medidor do Plano */}
+      <div className="rounded-xl border border-[#E4E7EC] bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#475467]">
+              Usuários do Painel · Plano {limits.planName ?? 'Atual'}
+            </p>
+            <p className="mt-1 text-xl font-extrabold text-[#0B1320] tabular-nums">
+              {limits.usedDashboardUsers} / {limits.maxDashboardUsers}{' '}
+              <span className="text-sm font-normal text-[#475467]">ativos</span>
+            </p>
+          </div>
+          {atLimit && (
+            <span className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
+              {limits.exceeded
+                ? 'Acima do limite do plano atual — desative contas excedentes ou solicite upgrade.'
+                : 'Limite de usuários do plano atingido. Fale com a TRONO para fazer upgrade.'}
+            </span>
+          )}
+        </div>
+        <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            className={`h-full rounded-full transition-all ${
+              limits.exceeded ? 'bg-red-500' : atLimit ? 'bg-amber-500' : 'bg-[#C5A059]'
+            }`}
+            style={{ width: `${usagePct}%` }}
+          />
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-sm ${
+            banner.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)} className="text-xs font-bold underline">
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {/* Busca */}
+      <div className="rounded-xl border border-[#E4E7EC] bg-white p-4 shadow-sm">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Buscar funcionário por nome ou e-mail..."
+          className="w-full max-w-md rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+        />
+      </div>
+
+      {/* Tabela */}
+      <div className="overflow-x-auto rounded-xl border border-[#E4E7EC] bg-white shadow-sm">
+        <table className="min-w-full divide-y divide-[#E4E7EC] text-left text-sm">
+          <thead className="bg-[#F6F7F9] text-xs font-bold uppercase tracking-wider text-[#475467]">
+            <tr>
+              <th className="px-4 py-3.5">Funcionário</th>
+              <th className="px-4 py-3.5">Papel</th>
+              <th className="px-4 py-3.5">Status</th>
+              {canManage && <th className="px-4 py-3.5 text-right">Ações</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-[#E4E7EC]">
+            {filteredMembers.length === 0 ? (
+              <tr>
+                <td colSpan={canManage ? 4 : 3} className="px-4 py-8 text-center text-sm text-[#475467]">
+                  Nenhum funcionário encontrado.
+                </td>
+              </tr>
+            ) : (
+              filteredMembers.map((m) => {
+                const isSelf = m.userId === currentUserId;
+                const canManageTarget = canManage && canManageTenantRole(tenant.role, m.role);
+
+                return (
+                  <tr key={m.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-4">
+                      <p className="font-bold text-[#0B1320]">
+                        {m.name}
+                        {isSelf && (
+                          <span className="ml-2 rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-[#475467]">
+                            Você
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-[#475467]">{m.email}</p>
+                    </td>
+                    <td className="px-4 py-4">
+                      <span
+                        className={`inline-block rounded-md px-2.5 py-1 text-xs font-bold ${
+                          m.role === 'CLIENT_OWNER'
+                            ? 'bg-[#0B1320] text-[#C5A059]'
+                            : m.role === 'CLIENT_MANAGER'
+                              ? 'bg-sky-100 text-sky-900'
+                              : 'bg-slate-100 text-[#0B1320]'
+                        }`}
+                      >
+                        {ROLE_LABELS[m.role]}
+                      </span>
+                    </td>
+                    <td className="px-4 py-4">
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                          m.isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                        }`}
+                      >
+                        {m.isActive ? 'Ativo' : 'Inativo'}
+                      </span>
+                      {m.mustChangePassword && (
+                        <p className="mt-1 text-[11px] font-medium text-amber-700">
+                          Aguardando troca de senha no 1º acesso
+                        </p>
+                      )}
+                    </td>
+                    {canManage && (
+                      <td className="px-4 py-4 text-right">
+                        {canManageTarget ? (
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingMember(m)}
+                              className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resetPassword.isPending}
+                              onClick={() => handleReset(m)}
+                              className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
+                            >
+                              Resetar Senha
+                            </button>
+                            {!isSelf && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={updateMember.isPending}
+                                  onClick={() => handleToggleActive(m)}
+                                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                                    m.isActive
+                                      ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200 hover:bg-amber-100'
+                                      : 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {m.isActive ? 'Desativar' : 'Reativar'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={removeMember.isPending}
+                                  onClick={() => handleRemove(m)}
+                                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                                >
+                                  Remover
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[#475467]">Protegido pela hierarquia</span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Modal Criar Funcionário */}
+      {createOpen && (
+        <CreateMemberModal
+          allowedRoles={manageableRoles}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(res) => {
+            setCreateOpen(false);
+            setCopied(false);
+            setCredentialsModal({
+              title: `Funcionário cadastrado — ${res.member.name}`,
+              email: res.member.email,
+              temporaryPassword: res.temporaryPassword,
+            });
+          }}
+        />
+      )}
+
+      {/* Modal Editar Funcionário */}
+      {editingMember && (
+        <EditMemberModal
+          member={editingMember}
+          allowedRoles={manageableRoles}
+          isSelf={editingMember.userId === currentUserId}
+          onClose={() => setEditingMember(null)}
+          onSaved={() => {
+            setEditingMember(null);
+            setBanner({ type: 'success', text: 'Dados do funcionário atualizados.' });
+          }}
+        />
+      )}
+
+      {/* Modal Credenciais Copiáveis */}
+      {credentialsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#C5A059]/40 bg-[#0B1320] p-6 text-white shadow-2xl">
+            <h2 className="text-lg font-extrabold text-[#C5A059]">{credentialsModal.title}</h2>
+            <p className="mt-2 text-xs text-slate-300">
+              Envie esta senha temporária ao funcionário. No primeiro login ele será obrigado a criar uma senha pessoal.
+            </p>
+            <div className="mt-4 space-y-2 rounded-xl border border-[#23334D] bg-[#111C2E] p-4 text-sm">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">E-mail</span>
+                <code className="text-xs text-white">{credentialsModal.email}</code>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Senha temporária</span>
+                <code className="font-bold text-[#C5A059]">{credentialsModal.temporaryPassword}</code>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleCopyCredentials}
+                className="rounded-lg bg-[#C5A059] px-4 py-2 text-xs font-bold text-[#0B1320] hover:bg-[#B08D47]"
+              >
+                {copied ? 'Copiado!' : 'Copiar credenciais'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCredentialsModal(null)}
+                className="rounded-lg border border-[#23334D] px-4 py-2 text-xs font-semibold text-slate-300 hover:border-[#C5A059]"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function AddMemberForm() {
-  const add = useAddMember();
+function CreateMemberModal({
+  allowedRoles,
+  onClose,
+  onCreated,
+}: {
+  allowedRoles: Role[];
+  onClose: () => void;
+  onCreated: (res: { member: TeamMemberDTO; temporaryPassword: string }) => void;
+}) {
+  const createMember = useCreateTeamMember();
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Role>('CLIENT_STAFF');
+  const [role, setRole] = useState<Role>(allowedRoles.includes('CLIENT_STAFF') ? 'CLIENT_STAFF' : (allowedRoles[0] ?? 'CLIENT_STAFF'));
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    await add.mutateAsync({ email, role });
-    setEmail('');
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    try {
+      const res = await createMember.mutateAsync({
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        role,
+        ...(password.trim() ? { password: password.trim() } : {}),
+      });
+      onCreated(res);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
   }
 
   return (
-    <form onSubmit={onSubmit} className="card flex flex-wrap items-end gap-2">
-      <div className="flex-1">
-        <label className="label">E-mail (usuário já cadastrado)</label>
-        <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      </div>
-      <div>
-        <label className="label">Papel</label>
-        <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {ROLE_LABELS[r]}
-            </option>
-          ))}
-        </select>
-      </div>
-      <button className="btn-primary" disabled={add.isPending}>
-        Adicionar
-      </button>
-      {add.error && <p className="w-full text-sm text-red-700">{errorMessage(add.error)}</p>}
-    </form>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-2xl border border-[#E4E7EC] bg-white p-6 shadow-2xl"
+      >
+        <h2 className="text-lg font-extrabold text-[#0B1320]">Novo Funcionário</h2>
+        <p className="mt-1 text-xs text-[#475467]">
+          A conta será criada vinculada a este estabelecimento com troca obrigatória de senha no 1º acesso.
+        </p>
+
+        {error && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-4 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1320]">Nome completo *</label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1320]">E-mail de acesso *</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="operador@restaurante.com.br"
+              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1320]">Nível de permissão *</label>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+              className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+            >
+              {allowedRoles.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_LABELS[r]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1320]">
+              Senha inicial (opcional — deixe em branco para gerar automaticamente)
+            </label>
+            <input
+              type="text"
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Mínimo 8 caracteres"
+              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-sm outline-none focus:border-[#C5A059]"
+            />
+          </div>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={createMember.isPending}
+            className="rounded-lg bg-[#C5A059] px-4 py-2 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
+          >
+            {createMember.isPending ? 'Criando...' : 'Criar acesso'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function EditMemberModal({
+  member,
+  allowedRoles,
+  isSelf,
+  onClose,
+  onSaved,
+}: {
+  member: TeamMemberDTO;
+  allowedRoles: Role[];
+  isSelf: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const updateMember = useUpdateTeamMember();
+  const [name, setName] = useState(member.name);
+  const [role, setRole] = useState<Role>(member.role);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    try {
+      await updateMember.mutateAsync({
+        id: member.id,
+        input: {
+          name: name.trim(),
+          ...(isSelf ? {} : { role }),
+        },
+      });
+      onSaved();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-2xl border border-[#E4E7EC] bg-white p-6 shadow-2xl"
+      >
+        <h2 className="text-lg font-extrabold text-[#0B1320]">Editar — {member.email}</h2>
+        {error && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+        <div className="mt-4 space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1320]">Nome</label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+            />
+          </div>
+          {!isSelf && (
+            <div>
+              <label className="block text-xs font-semibold text-[#0B1320]">Nível de permissão</label>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as Role)}
+                className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+              >
+                {allowedRoles.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABELS[r]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={updateMember.isPending}
+            className="rounded-lg bg-[#C5A059] px-4 py-2 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
+          >
+            {updateMember.isPending ? 'Salvando...' : 'Salvar'}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

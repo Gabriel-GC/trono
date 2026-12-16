@@ -319,3 +319,88 @@ export const adminListAuditQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 export type AdminListAuditQuery = z.infer<typeof adminListAuditQuerySchema>;
+
+// --- Área do Cliente-TRONO (Marco 4) -----------------------------------------
+
+export const forceChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Informe sua senha atual'),
+  newPassword: z.string().min(8, 'A nova senha deve ter no mínimo 8 caracteres').max(128),
+});
+export type ForceChangePasswordInput = z.infer<typeof forceChangePasswordSchema>;
+
+export const updateKioskExitPinSchema = z.object({
+  pin: pinSchema,
+});
+export type UpdateKioskExitPinInput = z.infer<typeof updateKioskExitPinSchema>;
+
+export const createStationSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  position: z.number().int().min(0).max(10_000).default(0),
+});
+export type CreateStationInput = z.input<typeof createStationSchema>;
+
+export const createTeamMemberSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.email().trim().toLowerCase(),
+  role: tenantRoleSchema,
+  password: z.string().min(8).max(128).optional(),
+});
+export type CreateTeamMemberInput = z.input<typeof createTeamMemberSchema>;
+
+export const updateTeamMemberSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  role: tenantRoleSchema.optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateTeamMemberInput = z.infer<typeof updateTeamMemberSchema>;
+
+export const createScreenSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  type: terminalTypeSchema,
+  stationId: idSchema.nullish(),
+  tableOrLabel: z.string().trim().max(60).nullish(),
+  accessCode: accessCodeSchema.optional(),
+  pin: pinSchema,
+  isActive: z.boolean().default(true),
+});
+export type CreateScreenInput = z.input<typeof createScreenSchema>;
+
+export const toggleProductAvailabilitySchema = z.object({
+  isAvailable: z.boolean(),
+});
+export type ToggleProductAvailabilityInput = z.infer<typeof toggleProductAvailabilitySchema>;
+
+export const menuImportFileSchema = z.object({
+  fileName: z.string().trim().min(1).max(200),
+  /** Conteúdo do arquivo `.xlsx` ou `.csv` codificado em base64 (máx. ~5 MB). */
+  fileBase64: z.string().min(1).max(7_500_000),
+});
+export type MenuImportFileInput = z.infer<typeof menuImportFileSchema>;
+
+export const menuImportCommitRowSchema = z.object({
+  categoryName: z.string().trim().min(1).max(80),
+  productName: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).nullish(),
+  priceCents: priceCentsSchema,
+  stationName: z.string().trim().max(80).nullish(),
+  isAvailable: z.boolean().default(true),
+});
+
+export const menuImportCommitSchema = z.object({
+  createMissingCategoriesAndStations: z.boolean().default(true),
+  rows: z.array(menuImportCommitRowSchema).min(1).max(500),
+  skippedErrors: z.number().int().min(0).default(0),
+});
+export type MenuImportCommitInput = z.input<typeof menuImportCommitSchema>;
+
+export const financeDateQuerySchema = z.object({
+  from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato YYYY-MM-DD')
+    .optional(),
+  to: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato YYYY-MM-DD')
+    .optional(),
+});
+export type FinanceDateQuery = z.infer<typeof financeDateQuerySchema>;

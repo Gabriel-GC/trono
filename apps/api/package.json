@@ -18,6 +18,7 @@
     "@trono/database": "*",
     "@trono/shared": "*",
     "better-auth": "^1.7.30",
+    "exceljs": "^4.4.0",
     "fastify": "^5.12.8",
     "ioredis": "^5.6.1",
     "socket.io": "^4.8.4",

@@ -9,12 +9,15 @@ import type { PlatformRole, TenantRole } from './enums.js';
 export const PERMISSIONS = {
   'tenant:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
   'tenant:update': ['CLIENT_OWNER'],
+  'kiosk-pin:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'members:read': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
-  'members:manage': ['CLIENT_OWNER'],
+  'members:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'terminals:read': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'terminals:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'menu:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
+  'menu:toggle-availability': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
   'menu:manage': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
+  'finance:read': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'orders:read': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
   'orders:create': ['CLIENT_OWNER', 'CLIENT_MANAGER'],
   'orders:update-status': ['CLIENT_OWNER', 'CLIENT_MANAGER', 'CLIENT_STAFF'],
@@ -33,6 +36,21 @@ export function hasTenantRole(
   allowedRoles: readonly TenantRole[],
 ): role is TenantRole {
   return Boolean(role && allowedRoles.includes(role));
+}
+
+/**
+ * Define se um papel do estabelecimento pode gerenciar outro papel:
+ * - `CLIENT_OWNER`: gerencia todos os papéis da loja (respeitando trava do último dono ativo).
+ * - `CLIENT_MANAGER`: gerencia apenas `CLIENT_STAFF`.
+ */
+export function canManageTenantRole(
+  actorRole: TenantRole | null | undefined,
+  targetRole: TenantRole,
+): boolean {
+  if (!actorRole) return false;
+  if (actorRole === 'CLIENT_OWNER') return true;
+  if (actorRole === 'CLIENT_MANAGER') return targetRole === 'CLIENT_STAFF';
+  return false;
 }
 
 /**
@@ -74,11 +92,6 @@ export function hasPlatformRole(
   return Boolean(role && allowedRoles.includes(role));
 }
 
-/**
- * Define se um usuário interno da TRONO pode criar/editar/resetar/desativar outro papel interno.
- * - `TRONO_OWNER`: pode gerenciar todos os papéis (respeitando a trava do último owner ativo).
- * - `TRONO_ADMIN`: pode gerenciar apenas papéis abaixo dele (`TRONO_SUPPORT` e `TRONO_CONTENT`).
- */
 export function canManagePlatformRole(actorRole: PlatformRole | null | undefined, targetRole: PlatformRole): boolean {
   if (!actorRole) return false;
   if (actorRole === 'TRONO_OWNER') return true;

@@ -1,13 +1,16 @@
-import { and, asc, category, eq, product } from '@trono/database';
+import { and, asc, category, eq, product, station } from '@trono/database';
 import {
   createCategorySchema,
   createProductSchema,
+  createStationSchema,
   idSchema,
   tenantRoom,
+  toggleProductAvailabilitySchema,
   updateCategorySchema,
   updateProductSchema,
   type CategoryDTO,
   type ProductDTO,
+  type StationDTO,
 } from '@trono/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -29,6 +32,42 @@ export function registerMenuRoutes(app: FastifyInstance, ctx: AppContext) {
       .where(and(eq(category.id, categoryId), eq(category.tenantId, tenantId)));
     if (!c) throw badRequest('Categoria inválida para este estabelecimento');
   };
+
+  // --- Praças da Cozinha (Stations) ------------------------------------------
+  app.get('/stations', async (request): Promise<StationDTO[]> => {
+    const { tenantId } = await requireTenant(ctx, request, 'menu:read');
+    const rows = await ctx.db
+      .select()
+      .from(station)
+      .where(eq(station.tenantId, tenantId))
+      .orderBy(asc(station.position), asc(station.name));
+    return rows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      position: s.position,
+      isActive: s.isActive,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    }));
+  });
+
+  app.post('/stations', async (request, reply): Promise<StationDTO> => {
+    const { tenantId } = await requireTenant(ctx, request, 'menu:manage');
+    const input = createStationSchema.parse(request.body);
+    const [s] = await ctx.db
+      .insert(station)
+      .values({ tenantId, name: input.name, position: input.position, isActive: true })
+      .returning();
+    if (!s) throw new Error('Falha ao criar praça');
+    return reply.status(201).send({
+      id: s.id,
+      name: s.name,
+      position: s.position,
+      isActive: s.isActive,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    });
+  });
 
   // --- Categorias ------------------------------------------------------------
   app.get('/categories', async (request): Promise<CategoryDTO[]> => {
@@ -114,6 +153,22 @@ export function registerMenuRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!p) throw new Error('Falha ao criar produto');
     notifyMenuChanged(tenantId);
     return reply.status(201).send(toProductDTO(p));
+  });
+
+  /** Switch rápido "Disponível / Esgotado" acessível também para CLIENT_STAFF. */
+  app.patch('/products/:id/availability', async (request): Promise<ProductDTO> => {
+    const { tenantId } = await requireTenant(ctx, request, 'menu:toggle-availability');
+    const { id } = paramsSchema.parse(request.params);
+    const { isAvailable } = toggleProductAvailabilitySchema.parse(request.body);
+
+    const [p] = await ctx.db
+      .update(product)
+      .set({ isAvailable })
+      .where(and(eq(product.id, id), eq(product.tenantId, tenantId)))
+      .returning();
+    if (!p) throw notFound('Produto não encontrado');
+    notifyMenuChanged(tenantId);
+    return toProductDTO(p);
   });
 
   app.patch('/products/:id', async (request): Promise<ProductDTO> => {

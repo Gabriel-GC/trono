@@ -1,19 +1,34 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import type { TenantStatus } from '@trono/shared';
+import { useEffect, useRef, useState } from 'react';
 import { qk } from './queries';
 import { getSocket } from './socket';
 
 export type RealtimeStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
 
+export interface TenantStatusEventPayload {
+  tenantId: string;
+  status: TenantStatus;
+  reason: string | null;
+}
+
 /**
  * Conecta o Socket.io, entra na sala do tenant ativo e mantém o cache do
  * TanStack Query sincronizado com os eventos do servidor.
  */
-export function useRealtime(tenantId: string): RealtimeStatus {
+export function useRealtime(
+  tenantId: string,
+  onTenantStatusChanged?: (payload: TenantStatusEventPayload) => void,
+): RealtimeStatus {
   const qc = useQueryClient();
   const [status, setStatus] = useState<RealtimeStatus>('connecting');
+  const statusCbRef = useRef(onTenantStatusChanged);
+
+  useEffect(() => {
+    statusCbRef.current = onTenantStatusChanged;
+  }, [onTenantStatusChanged]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -23,12 +38,16 @@ export function useRealtime(tenantId: string): RealtimeStatus {
     };
     const onDisconnect = () => setStatus('disconnected');
     const onConnectError = () => setStatus('error');
-    const onOrder = () => void qc.invalidateQueries({ queryKey: qk.orders(tenantId) });
+    const onOrder = () => {
+      void qc.invalidateQueries({ queryKey: qk.orders(tenantId) });
+      void qc.invalidateQueries({ queryKey: qk.financeRoot(tenantId) });
+    };
     const onMenu = () => {
       void qc.invalidateQueries({ queryKey: qk.categories(tenantId) });
       void qc.invalidateQueries({ queryKey: qk.products(tenantId) });
     };
-    const onTenantStatus = () => {
+    const onTenantStatus = (payload: TenantStatusEventPayload) => {
+      statusCbRef.current?.(payload);
       void qc.invalidateQueries({ queryKey: qk.me });
     };
 
