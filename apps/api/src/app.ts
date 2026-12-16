@@ -12,6 +12,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerFinanceRoutes } from './routes/finance.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerKdsRoutes } from './routes/kds.js';
 import { registerMemberRoutes } from './routes/members.js';
 import { registerMenuImportRoutes } from './routes/menu-import.js';
 import { registerMenuRoutes } from './routes/menu.js';
@@ -19,6 +20,7 @@ import { registerOrderRoutes } from './routes/orders.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerTenantRoutes } from './routes/tenants.js';
 import { registerTerminalRoutes } from './routes/terminals.js';
+import { registerTotemRoutes } from './routes/totem.js';
 
 /** Monta a aplicação (sem iniciar o listen) — útil para testes. */
 export async function buildApp(env: Env) {
@@ -74,6 +76,8 @@ export async function buildApp(env: Env) {
   registerAdminRoutes(app, ctx);
   registerTenantRoutes(app, ctx);
   registerTerminalRoutes(app, ctx);
+  registerTotemRoutes(app, ctx);
+  registerKdsRoutes(app, ctx);
   registerMemberRoutes(app, ctx);
   registerMenuRoutes(app, ctx);
   registerMenuImportRoutes(app, ctx);

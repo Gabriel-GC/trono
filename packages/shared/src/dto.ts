@@ -10,8 +10,8 @@ import type {
   TenantStatus,
   TerminalType,
   UserScope,
-} from './enums.js';
-import type { SiteContentMap } from './site-content.js';
+} from "./enums.js";
+import type { SiteContentMap } from "./site-content.js";
 
 /**
  * Contratos de SAÍDA da API (JSON). Datas trafegam como string ISO-8601.
@@ -393,7 +393,7 @@ export interface MenuImportPreviewRowDTO {
   priceCents: number | null;
   stationName: string | null;
   isAvailable: boolean;
-  action: 'CREATE' | 'UPDATE' | 'ERROR';
+  action: "CREATE" | "UPDATE" | "ERROR";
   errors: string[];
 }
 
@@ -440,7 +440,7 @@ export interface FinanceTopProductDTO {
 export interface FinanceSummaryDTO {
   from: string;
   to: string;
-  granularity: 'hour' | 'day';
+  granularity: "hour" | "day";
   grossRevenueCents: number;
   validOrdersCount: number;
   averageTicketCents: number;
@@ -449,4 +449,58 @@ export interface FinanceSummaryDTO {
   revenueSeries: FinanceSeriesPointDTO[];
   revenueByCategory: FinanceCategoryMetricDTO[];
   topProducts: FinanceTopProductDTO[];
+}
+
+// --- Terminais de Ponta: Totem Cliente-Final & Cozinha KDS (Marco 5) ---------
+
+export interface TerminalRuntimeInfoDTO {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  tenantSlug: string;
+  name: string;
+  type: TerminalType;
+  stationId: string | null;
+  stationName: string | null;
+  tableOrLabel: string | null;
+  accessCode: string;
+}
+
+export interface TotemProductDTO extends ProductDTO {
+  stationId: string | null;
+}
+
+export interface TotemMenuDTO {
+  terminal: TerminalRuntimeInfoDTO;
+  categories: CategoryDTO[];
+  products: TotemProductDTO[];
+}
+
+export interface KdsOrderItemDTO {
+  id: string;
+  productId: string | null;
+  productName: string;
+  unitPriceCents: number;
+  quantity: number;
+  notes: string | null;
+  stationId: string | null;
+  stationName: string | null;
+}
+
+export interface KdsOrderDTO {
+  id: string;
+  number: number;
+  status: OrderStatus;
+  channel: OrderChannel;
+  customerName: string | null;
+  notes: string | null;
+  totalCents: number;
+  items: KdsOrderItemDTO[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KdsQueueDTO {
+  terminal: TerminalRuntimeInfoDTO;
+  orders: KdsOrderDTO[];
 }

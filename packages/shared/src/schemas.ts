@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 import {
   ACTOR_SCOPES,
   BILLING_CYCLES,
@@ -10,7 +10,7 @@ import {
   TENANT_STATUSES,
   TERMINAL_TYPES,
   USER_SCOPES,
-} from './enums.js';
+} from "./enums.js";
 
 /**
  * Schemas Zod de ENTRADA (payloads aceitos pela API).
@@ -23,7 +23,10 @@ export const slugSchema = z
   .trim()
   .min(3)
   .max(48)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use apenas letras minúsculas, números e hífens');
+  .regex(
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    "Use apenas letras minúsculas, números e hífens",
+  );
 
 /** Preço em centavos (inteiro, >= 0, até R$ 100.000,00). */
 export const priceCentsSchema = z.number().int().min(0).max(10_000_000);
@@ -32,9 +35,9 @@ export const priceCentsSchema = z.number().int().min(0).max(10_000_000);
 export const pinSchema = z
   .string()
   .trim()
-  .min(4, 'O PIN deve ter ao menos 4 caracteres')
-  .max(12, 'O PIN deve ter no máximo 12 caracteres')
-  .regex(/^[0-9A-Za-z]+$/, 'Use apenas letras e números no PIN');
+  .min(4, "O PIN deve ter ao menos 4 caracteres")
+  .max(12, "O PIN deve ter no máximo 12 caracteres")
+  .regex(/^[0-9A-Za-z]+$/, "Use apenas letras e números no PIN");
 
 /** Código curto de pareamento de terminal (ex.: DEMO-T01). Normalizado em maiúsculas. */
 export const accessCodeSchema = z
@@ -43,7 +46,10 @@ export const accessCodeSchema = z
   .toUpperCase()
   .min(4)
   .max(24)
-  .regex(/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/, 'Use apenas letras, números e hífens no código de acesso');
+  .regex(
+    /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/,
+    "Use apenas letras, números e hífens no código de acesso",
+  );
 
 export const userScopeSchema = z.enum(USER_SCOPES);
 export const actorScopeSchema = z.enum(ACTOR_SCOPES);
@@ -63,7 +69,7 @@ export const createPlanSchema = z.object({
   slug: slugSchema,
   description: z.string().trim().min(4).max(400),
   priceCents: priceCentsSchema,
-  billingCycle: billingCycleSchema.default('MONTHLY'),
+  billingCycle: billingCycleSchema.default("MONTHLY"),
   maxDashboardUsers: z.number().int().min(1).max(1_000),
   maxConsumerScreens: z.number().int().min(0).max(10_000),
   maxKdsScreens: z.number().int().min(0).max(1_000),
@@ -125,7 +131,9 @@ export const authenticateTerminalSchema = z.object({
   pin: pinSchema,
   deviceId: z.string().trim().min(6).max(128),
 });
-export type AuthenticateTerminalInput = z.infer<typeof authenticateTerminalSchema>;
+export type AuthenticateTerminalInput = z.infer<
+  typeof authenticateTerminalSchema
+>;
 
 export const verifyExitPinSchema = z.object({
   pin: pinSchema,
@@ -215,7 +223,7 @@ export const orderStatusSchema = z.enum(ORDER_STATUSES);
 export const orderChannelSchema = z.enum(ORDER_CHANNELS);
 
 export const createOrderSchema = z.object({
-  channel: orderChannelSchema.default('COUNTER'),
+  channel: orderChannelSchema.default("COUNTER"),
   customerName: z.string().trim().max(80).nullish(),
   notes: z.string().trim().max(500).nullish(),
   items: z
@@ -226,7 +234,7 @@ export const createOrderSchema = z.object({
         notes: z.string().trim().max(200).nullish(),
       }),
     )
-    .min(1, 'O pedido precisa de ao menos 1 item')
+    .min(1, "O pedido precisa de ao menos 1 item")
     .max(100),
 });
 export type CreateOrderInput = z.input<typeof createOrderSchema>;
@@ -239,7 +247,7 @@ export const listOrdersQuerySchema = z.object({
   status: z
     .string()
     .optional()
-    .transform((v) => (v ? v.split(',').filter(Boolean) : undefined))
+    .transform((v) => (v ? v.split(",").filter(Boolean) : undefined))
     .pipe(z.array(orderStatusSchema).optional()),
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
@@ -286,7 +294,9 @@ export type AdminUpdateClientInput = z.infer<typeof adminUpdateClientSchema>;
 export const adminResetClientPasswordSchema = z.object({
   userId: z.string().trim().min(1).optional(),
 });
-export type AdminResetClientPasswordInput = z.infer<typeof adminResetClientPasswordSchema>;
+export type AdminResetClientPasswordInput = z.infer<
+  typeof adminResetClientPasswordSchema
+>;
 
 export const adminCreatePlatformUserSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -294,14 +304,18 @@ export const adminCreatePlatformUserSchema = z.object({
   platformRole: platformRoleSchema,
   password: z.string().min(8).max(128).optional(),
 });
-export type AdminCreatePlatformUserInput = z.infer<typeof adminCreatePlatformUserSchema>;
+export type AdminCreatePlatformUserInput = z.infer<
+  typeof adminCreatePlatformUserSchema
+>;
 
 export const adminUpdatePlatformUserSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   platformRole: platformRoleSchema.optional(),
   isActive: z.boolean().optional(),
 });
-export type AdminUpdatePlatformUserInput = z.infer<typeof adminUpdatePlatformUserSchema>;
+export type AdminUpdatePlatformUserInput = z.infer<
+  typeof adminUpdatePlatformUserSchema
+>;
 
 export const adminListLeadsQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
@@ -323,10 +337,15 @@ export type AdminListAuditQuery = z.infer<typeof adminListAuditQuerySchema>;
 // --- Área do Cliente-TRONO (Marco 4) -----------------------------------------
 
 export const forceChangePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Informe sua senha atual'),
-  newPassword: z.string().min(8, 'A nova senha deve ter no mínimo 8 caracteres').max(128),
+  currentPassword: z.string().min(1, "Informe sua senha atual"),
+  newPassword: z
+    .string()
+    .min(8, "A nova senha deve ter no mínimo 8 caracteres")
+    .max(128),
 });
-export type ForceChangePasswordInput = z.infer<typeof forceChangePasswordSchema>;
+export type ForceChangePasswordInput = z.infer<
+  typeof forceChangePasswordSchema
+>;
 
 export const updateKioskExitPinSchema = z.object({
   pin: pinSchema,
@@ -368,7 +387,9 @@ export type CreateScreenInput = z.input<typeof createScreenSchema>;
 export const toggleProductAvailabilitySchema = z.object({
   isAvailable: z.boolean(),
 });
-export type ToggleProductAvailabilityInput = z.infer<typeof toggleProductAvailabilitySchema>;
+export type ToggleProductAvailabilityInput = z.infer<
+  typeof toggleProductAvailabilitySchema
+>;
 
 export const menuImportFileSchema = z.object({
   fileName: z.string().trim().min(1).max(200),
@@ -396,11 +417,37 @@ export type MenuImportCommitInput = z.input<typeof menuImportCommitSchema>;
 export const financeDateQuerySchema = z.object({
   from: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato YYYY-MM-DD')
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use o formato YYYY-MM-DD")
     .optional(),
   to: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use o formato YYYY-MM-DD')
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use o formato YYYY-MM-DD")
     .optional(),
 });
 export type FinanceDateQuery = z.infer<typeof financeDateQuerySchema>;
+
+// --- Terminais de Ponta: Totem & KDS (Marco 5) -------------------------------
+
+export const totemCreateOrderSchema = z.object({
+  customerName: z.string().trim().max(80).nullish(),
+  notes: z.string().trim().max(300).nullish(),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
+  items: z
+    .array(
+      z.object({
+        productId: idSchema,
+        quantity: z.number().int().min(1).max(99),
+        notes: z.string().trim().max(200).nullish(),
+      }),
+    )
+    .min(1, "Adicione ao menos um item ao pedido")
+    .max(50),
+});
+export type TotemCreateOrderInput = z.infer<typeof totemCreateOrderSchema>;
+
+export const kdsUpdateOrderStatusSchema = z.object({
+  status: z.enum(["PREPARING", "READY", "DELIVERED"]),
+});
+export type KdsUpdateOrderStatusInput = z.infer<
+  typeof kdsUpdateOrderStatusSchema
+>;
