@@ -3,13 +3,12 @@
 import { ROLES, ROLE_LABELS, type Role } from '@trono/shared';
 import { useState, type FormEvent } from 'react';
 import { errorMessage } from '@/lib/api';
-import { useAdminMe } from '@/lib/admin-queries';
-import { useAddMember, useMembers, useRemoveMember, useUpdateMemberRole } from '@/lib/queries';
+import { useAddMember, useMe, useMembers, useRemoveMember, useUpdateMemberRole } from '@/lib/queries';
 import { useTenant } from '@/lib/tenant-context';
 
 export default function TeamPage() {
   const { can } = useTenant();
-  const me = useAdminMe();
+  const me = useMe();
   const members = useMembers();
   const updateRole = useUpdateMemberRole();
   const remove = useRemoveMember();

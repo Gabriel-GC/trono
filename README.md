@@ -50,8 +50,8 @@ Plataforma **SaaS multi-tenant** para autoatendimento (Totens / Kiosk), gestão 
 │   │       ├── terminal-token.ts  # assinatura/validação HMAC de tokens de terminais
 │   │       ├── realtime.ts        # Socket.io + redis-adapter + emitTenantStatusChanged / emitTerminalRevoked
 │   │       ├── services/          # PlanLimitsService (transacional) e AuditService (audit_logs)
-│   │       └── routes/            # auth, health, public, tenants, terminals, members, menu, orders
-│   └── dashboard/           # Next.js App Router (0.0.0.0:3000)
+│   │       └── routes/            # auth, admin, health, public, tenants, terminals, members, menu, orders
+│   └── dashboard/           # Next.js App Router (0.0.0.0:3000) — Site (/), Área do Cliente e Backoffice (/trono-admin)
 ├── packages/
 │   ├── database/            # Schema Drizzle completo, client, migrations e seed 100% idempotente
 │   └── shared/              # Enums, Zod schemas (planos, terminais, CMS, leads), RBAC e limites
@@ -184,14 +184,23 @@ erDiagram
 
 ## Escopos, Papéis (RBAC) e Isolamento
 
-A API impõe isolamento estrito entre **3 contextos de autenticação** mutuamente exclusivos:
+A API impõe isolamento estrito entre **3 contextos de autenticação** mutuamente exclusivos, com instâncias separadas de sessão no Better Auth (`cookiePrefix: 'trono_client'` em `/api/auth/*` vs `cookiePrefix: 'trono_admin'` em `/api/admin-auth/*`):
 
-1. **Plataforma TRONO (`requirePlatformRole`)** — requer sessão Better Auth com `user.scope === 'PLATFORM'` e `user.isActive === true`:
-   - `TRONO_OWNER`: controle total (usuários internos, planos, clientes, CMS, leads e auditoria).
-   - `TRONO_ADMIN`: gestão de clientes, planos, CMS, leads e auditoria.
-   - `TRONO_SUPPORT`: atendimento de clientes, suporte, leads e leitura de auditoria.
-   - `TRONO_CONTENT`: gestão de conteúdo institucional (`site_content`) e leitura de planos.
-2. **Estabelecimento / Cliente-TRONO (`requireTenantRole` / `requireTenant`)** — requer sessão Better Auth com `user.scope === 'TENANT'`, `user.isActive === true`, vínculo em `membership` e **`tenant.status === 'ACTIVE'`** (retorna `HTTP 403 TENANT_SUSPENDED` com motivo caso suspenso/bloqueado):
+1. **Plataforma TRONO (`requirePlatformRole`)** — requer sessão corporativa (`trono_admin`) com `user.scope === 'PLATFORM'` e `user.isActive === true`. Usuários `TENANT` recebem `HTTP 403` em qualquer rota `/api/admin/*`, o último `TRONO_OWNER` ativo jamais pode ser rebaixado/desativado (`HTTP 409`), e `TRONO_ADMIN` gerencia apenas papéis abaixo dele (`TRONO_SUPPORT` e `TRONO_CONTENT`):
+
+| Recurso (`/trono-admin` & `/api/admin/*`) | `TRONO_OWNER` | `TRONO_ADMIN` | `TRONO_SUPPORT` | `TRONO_CONTENT` |
+|---|:-:|:-:|:-:|:-:|
+| Visão Geral Master (`/trono-admin`) | ✅ | ✅ | ✅ (resumido) | ✅ (resumido) |
+| Clientes-TRONO — Visualizar | ✅ | ✅ | ✅ | — |
+| Clientes-TRONO — Criar / Editar / Trocar Plano / Bloquear | ✅ | ✅ | — | — |
+| Clientes-TRONO — Resetar Senha / Desvincular Telas | ✅ | ✅ | ✅ | — |
+| Equipe Interna TRONO (`/trono-admin/team`) | ✅ (total) | ✅ (`SUPPORT` / `CONTENT`) | — | — |
+| Planos e Preços (`/trono-admin/plans`) | ✅ (total) | 👁️ (somente leitura) | — | — |
+| CMS do Site Institucional (`/trono-admin/cms`) | ✅ | ✅ | — | ✅ |
+| Leads do Site (`/trono-admin/leads`) | ✅ | ✅ | ✅ (status) | — |
+| Logs de Auditoria (`/trono-admin/audit`) | ✅ | ✅ | — | — |
+
+2. **Estabelecimento / Cliente-TRONO (`requireTenantRole` / `requireTenant`)** — requer sessão Better Auth (`trono_client`) com `user.scope === 'TENANT'`, `user.isActive === true`, vínculo em `membership` e **`tenant.status === 'ACTIVE'`** (retorna `HTTP 403 TENANT_SUSPENDED` com motivo caso suspenso/bloqueado):
 
 | Permissão | `CLIENT_OWNER` | `CLIENT_MANAGER` | `CLIENT_STAFF` |
 |---|:-:|:-:|:-:|
@@ -222,17 +231,37 @@ A API impõe isolamento estrito entre **3 contextos de autenticação** mutuamen
 
 ## API REST & Tempo Real (Socket.io)
 
-### Novas Rotas Públicas e de Fundação SaaS (Marco 1)
+### Rotas Públicas e de Fundação SaaS (Marcos 1 e 2)
 | Método | Rota | Acesso | Descrição |
 |---|---|---|---|
 | `GET` | `/health` | Público | Saúde do PostgreSQL e Redis (`200 OK`) |
-| `GET` | `/api/public/site` | Público | Planos ativos ordenados + seções estruturadas do `site_content` |
-| `POST` | `/api/public/leads` | Público | Registra novo lead comercial validado via Zod |
+| `GET` | `/api/public/site` | Público | Planos ativos ordenados + seções estruturadas do `site_content` (alimenta `/`) |
+| `POST` | `/api/public/leads` | Público | Registra novo lead comercial enviado pelo formulário de `/#contato` |
 | `POST` | `/api/terminals/authenticate` | Público (PIN) | Pareia terminal (`accessCode`, `pin`, `deviceId`) e revoga sessão anterior |
 | `POST` | `/api/terminals/verify-exit-pin` | Terminal | Valida `kioskExitPin` gerencial para saída do modo Kiosk |
 | `GET` | `/api/terminals` / `POST` / `PATCH :id` | `CLIENT_OWNER` / `CLIENT_MANAGER` | Gestão de terminais do estabelecimento com `PlanLimitsService` |
-| `GET` | `/api/platform/me` | `PLATFORM` | Identidade e papel do operador interno TRONO |
-| `PATCH` | `/api/platform/tenants/:id/status` | `TRONO_OWNER` / `TRONO_ADMIN` | Suspende/bloqueia/reativa tenant + `audit_logs` + `tenant:status-changed` |
+
+### Rotas do Backoffice Master (`/api/admin/*` — Marco 3)
+| Método | Rota | Papéis Permitidos (`PLATFORM`) | Descrição |
+|---|---|---|---|
+| `GET` | `/api/admin/me` | Sessão `trono_admin` | Retorna identidade e escopo da sessão corporativa |
+| `GET` | `/api/admin/overview` | Todos os papéis `PLATFORM` | KPIs reais (clientes, telas, MRR estimado, leads `NEW`), últimos leads e auditoria |
+| `GET` | `/api/admin/clients` | `OWNER`, `ADMIN`, `SUPPORT` | Lista clientes com busca, filtros, plano, dono e uso real vs. limites |
+| `GET` | `/api/admin/clients/:tenantId` | `OWNER`, `ADMIN`, `SUPPORT` | Detalhes completos do cliente, membros e terminais pareados |
+| `POST` | `/api/admin/clients` | `OWNER`, `ADMIN` | Provisiona tenant + `CLIENT_OWNER` + praça opcional em transação, retorna `temporaryPassword` única e converte lead |
+| `PATCH` | `/api/admin/clients/:tenantId` | `OWNER`, `ADMIN` | Atualiza cadastro, plano e overrides (retorna `warnings` sem apagar telas em downgrade) |
+| `PATCH` | `/api/admin/clients/:tenantId/status` | `OWNER`, `ADMIN` | Suspende/bloqueia/reativa tenant com motivo, revoga sessões/Redis e emite `tenant:status-changed` |
+| `POST` | `/api/admin/clients/:tenantId/reset-password` | `OWNER`, `ADMIN`, `SUPPORT` | Gera nova senha temporária para usuário do tenant, revoga sessões e grava auditoria |
+| `POST` | `/api/admin/clients/:tenantId/terminals/:terminalId/revoke` | `OWNER`, `ADMIN`, `SUPPORT` | Desvincula `activeDeviceId` no PG/Redis e emite `terminal:revoked` |
+| `GET` | `/api/admin/team` | `OWNER`, `ADMIN` | Lista membros internos `PLATFORM` |
+| `POST` | `/api/admin/team` | `OWNER`, `ADMIN` | Cria membro interno respeitando hierarquia e retorna `temporaryPassword` |
+| `PATCH` | `/api/admin/team/:userId` | `OWNER`, `ADMIN` | Atualiza nome/papel/status (protegendo hierarquia e último `TRONO_OWNER`) |
+| `POST` | `/api/admin/team/:userId/reset-password` | `OWNER`, `ADMIN` | Reseta senha temporária de membro interno respeitando hierarquia |
+| `GET` | `/api/admin/plans` | `OWNER`, `ADMIN` | Lista todos os planos com contagem de clientes vinculados |
+| `POST` / `PATCH` / `DELETE` | `/api/admin/plans` / `:planId` | `OWNER` | Cria, edita (destaque único) e exclui planos sem clientes vinculados (`409` se em uso) |
+| `GET` / `PUT` | `/api/admin/cms` / `:sectionKey` | `OWNER`, `ADMIN`, `CONTENT` | Lê e salva seções estruturadas (`hero`, `about`, `features`, `contact`, `footer`) |
+| `GET` / `PATCH` | `/api/admin/leads` / `:leadId/status` | `OWNER`, `ADMIN`, `SUPPORT` | Lista leads com filtros e atualiza status comercial |
+| `GET` | `/api/admin/audit` | `OWNER`, `ADMIN` | Trilha paginada filtrável por `action`, `actorUserId`, `targetTenantId` e datas |
 
 ### Eventos Socket.io (`@trono/shared`)
 - Salas: `tenant:{tenantId}` e `terminal:{terminalId}`
@@ -243,14 +272,22 @@ A API impõe isolamento estrito entre **3 contextos de autenticação** mutuamen
 ## Roadmap dos Marcos
 
 - [x] **Marco 1 — Fundação SaaS da TRONO:** Banco de dados SaaS (`plans`, `terminals`, `site_content`, `leads`, `audit_logs`, `stations`, complementos), escopos `PLATFORM` / `TENANT` / `TERMINAL`, guards RBAC, `PlanLimitsService` transacional, trava de sessão única de terminais (Redis + Socket.io), `AuditService`, rotas públicas base e seed 100% idempotente.
-- [ ] **Marco 2 — Site Institucional Público & Captação Comercial:** Landing page dinâmica integrada ao `site_content` e planos, formulário de leads.
-- [ ] **Marco 3 — Painel `/trono-admin` (Backoffice SaaS):** Gestão de tenants, provisionamento de contas, suspensão/bloqueio em tempo real, planos, CMS, leads e auditoria.
-- [ ] **Marco 4 — Painel do Estabelecimento Evoluído & Importação Excel:** Gestão visual de praças, complementos, terminais e importação em lote de cardápio.
+- [x] **Marco 2 — Site Institucional Público & Captação Comercial (`/`):** Landing page dinâmica alimentada por `GET /api/public/site`, identidade oficial TRONO (`#0B1320` Noite de Salomão e `#C5A059` Ouro Templo), vitrine de planos com pré-seleção automática e formulário de leads integrado a `POST /api/public/leads`.
+- [x] **Marco 3 — Backoffice Master da TRONO (`/trono-admin`):** Login corporativo isolado (`trono_admin`), gestão completa de Clientes-TRONO (provisionamento com credenciais copiáveis, downgrade seguro com avisos, reset de senha, revogação de terminais e suspensão/bloqueio em tempo real), conversão de leads, planos dinâmicos, editor CMS estruturado, equipe interna hierárquica e trilha de auditoria.
+- [ ] **Marco 4 — Painel do Estabelecimento Evoluído & Importação Excel:** Gestão visual de praças, complementos, terminais, financeiro e importação em lote de cardápio.
 - [ ] **Marco 5 — Operação de Ponta (`/totem` Kiosk Blindado & `/kds` por Praça):** Interfaces dedicadas de autoatendimento e cozinha em tempo real.
 
 ---
 
 ## Changelog Técnico
+
+### Marco 3 — Backoffice Master da TRONO (`/trono-admin`) (2026-12-16)
+- **`packages/shared`:** expandidos DTOs, schemas Zod (`adminCreateClientSchema`, `adminUpdateClientSchema`, `adminCreatePlatformUserSchema`, `adminListAuditQuerySchema`, etc.) e matriz hierárquica `PLATFORM_PERMISSIONS` + `canManagePlatformRole` (`TRONO_OWNER`, `TRONO_ADMIN`, `TRONO_SUPPORT`, `TRONO_CONTENT`).
+- **`apps/api`:** isoladas as sessões Better Auth entre Área do Cliente (`/api/auth/*`, cookie `trono_client`) e Backoffice Master (`/api/admin-auth/*`, cookie `trono_admin`); implementadas todas as rotas `/api/admin/*` (`me`, `overview`, `clients`, `team`, `plans`, `cms`, `leads`, `audit`) com transações PostgreSQL, trava do último `TRONO_OWNER`, revogação imediata de sessões/terminais via Redis + Socket.io e registro automático em `audit_logs`.
+- **`apps/dashboard`:** construído o Backoffice Master completo em `/trono-admin/*` (`login`, visão geral, clientes, leads com conversão em 1 clique, planos e preços com sincronização instantânea na vitrine pública, editor CMS estruturado em 5 abas, equipe interna TRONO e auditoria paginada com inspeção de JSON), sem qualquer exposição de links para `/trono-admin` nas páginas públicas ou de estabelecimentos.
+
+### Marco 2 — Site Institucional Público (`/`) (2026-12-15)
+- **`apps/dashboard`:** construída a landing page pública dinâmica em `/` consumindo `GET /api/public/site` com fallback resiliente, identidade visual oficial TRONO (`#0B1320` + `#C5A059`, `tabular-nums`), composição visual da arquitetura Totem → KDS → Painel, cards dinâmicos de planos com pré-seleção em `#contato`, captação de leads via `POST /api/public/leads` e tela informativa de provisionamento em `/signup`.
 
 ### Marco 1 — Fundação SaaS (2026-12-14)
 - **`packages/shared`:** adicionados enums SaaS (`UserScope`, `ActorScope`, `PlatformRole`, `TenantRole`, `TenantStatus`, `TerminalType`, `BillingCycle`, `LeadStatus`, `SiteSectionKey`), matrizes RBAC (`PERMISSIONS`, `PLATFORM_PERMISSIONS`), helper `getEffectiveTenantLimits`, schemas Zod sem HTML arbitrário para `siteContent` (`hero`, `about`, `features`, `contact`, `footer`) e contratos Socket.io (`tenant:status-changed`, `terminal:revoked`).

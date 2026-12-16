@@ -52,12 +52,33 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
     };
   });
 
+  /** Usuário logado na sessão corporativa do Backoffice Master (`trono_admin`). */
+  app.get("/api/admin/me", async (request): Promise<MeDTO> => {
+    const dbUser = await requireActiveUser(ctx, request, "admin");
+    return {
+      user: {
+        id: dbUser.id,
+        name: dbUser.name,
+        email: dbUser.email,
+        scope: dbUser.scope,
+        platformRole: dbUser.platformRole,
+        mustChangePassword: dbUser.mustChangePassword,
+      },
+      tenants: [],
+    };
+  });
+
   /**
    * Criação pública de estabelecimentos desativada: apenas administradores
    * internos da plataforma TRONO (`TRONO_OWNER` / `TRONO_ADMIN`) podem provisionar tenants.
    */
   app.post("/tenants", async (request, reply) => {
-    const dbUser = await requireActiveUser(ctx, request);
+    let dbUser;
+    try {
+      dbUser = await requireActiveUser(ctx, request, "admin");
+    } catch {
+      dbUser = await requireActiveUser(ctx, request, "client");
+    }
     if (
       dbUser.scope !== "PLATFORM" ||
       !hasPlatformRole(dbUser.platformRole, ["TRONO_OWNER", "TRONO_ADMIN"])
@@ -67,21 +88,6 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
         "SELF_SIGNUP_DISABLED",
       );
     }
-    /** Usuário logado na sessão corporativa do Backoffice Master (`trono_admin`). */
-    app.get("/api/admin/me", async (request): Promise<MeDTO> => {
-      const dbUser = await requireActiveUser(ctx, request, "admin");
-      return {
-        user: {
-          id: dbUser.id,
-          name: dbUser.name,
-          email: dbUser.email,
-          scope: dbUser.scope,
-          platformRole: dbUser.platformRole,
-          mustChangePassword: dbUser.mustChangePassword,
-        },
-        tenants: [],
-      };
-    });
 
     const input = createTenantSchema.parse(request.body);
     const created = await ctx.db.transaction(async (tx) => {

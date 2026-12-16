@@ -36,7 +36,7 @@ export default function LoginPage() {
         await getAuthClient().signOut();
         qc.removeQueries({ queryKey: qk.me });
         setPending(false);
-        return setError('Conta corporativa detectada. Utilize o acesso em /trono-admin/login.');
+        return setError('Esta conta não pertence à Área do Cliente de estabelecimentos.');
       }
 
       qc.setQueryData(qk.me, me);

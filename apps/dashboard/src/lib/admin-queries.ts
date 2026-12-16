@@ -437,6 +437,7 @@ export function useAdminUpdateLeadStatus() {
 // --- Auditoria ---------------------------------------------------------------
 export function useAdminAudit(filters: {
   action?: string;
+  actorUserId?: string;
   targetTenantId?: string;
   from?: string;
   to?: string;
