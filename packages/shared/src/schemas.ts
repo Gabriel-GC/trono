@@ -185,6 +185,7 @@ export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
 // --- Categorias --------------------------------------------------------------
 export const createCategorySchema = z.object({
   name: z.string().trim().min(1).max(80),
+  stationId: idSchema.nullish(),
   position: z.number().int().min(0).max(10_000).default(0),
   isActive: z.boolean().default(true),
 });
@@ -192,6 +193,7 @@ export type CreateCategoryInput = z.input<typeof createCategorySchema>;
 
 export const updateCategorySchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
+  stationId: idSchema.nullish(),
   position: z.number().int().min(0).max(10_000).optional(),
   isActive: z.boolean().optional(),
 });
@@ -200,40 +202,108 @@ export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
 // --- Produtos ----------------------------------------------------------------
 export const createProductSchema = z.object({
   categoryId: idSchema,
+  stationId: idSchema.nullish(),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).nullish(),
   priceCents: priceCentsSchema,
   isAvailable: z.boolean().default(true),
   position: z.number().int().min(0).max(10_000).default(0),
+  modifierGroupIds: z.array(idSchema).max(20).optional(),
 });
 export type CreateProductInput = z.input<typeof createProductSchema>;
 
 export const updateProductSchema = z.object({
   categoryId: idSchema.optional(),
+  stationId: idSchema.nullish(),
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().trim().max(500).nullish(),
   priceCents: priceCentsSchema.optional(),
   isAvailable: z.boolean().optional(),
   position: z.number().int().min(0).max(10_000).optional(),
+  modifierGroupIds: z.array(idSchema).max(20).optional(),
 });
 export type UpdateProductInput = z.infer<typeof updateProductSchema>;
+
+// --- Complementos & Adicionais (Modifier Groups / Modifiers) -----------------
+export const createModifierGroupSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80),
+    minSelect: z.number().int().min(0).max(50).default(0),
+    maxSelect: z.number().int().min(1).max(50).default(1),
+    isActive: z.boolean().default(true),
+    position: z.number().int().min(0).max(10_000).default(0),
+  })
+  .refine((data) => data.maxSelect >= data.minSelect, {
+    message: "O máximo de escolhas deve ser maior ou igual ao mínimo",
+    path: ["maxSelect"],
+  });
+export type CreateModifierGroupInput = z.input<
+  typeof createModifierGroupSchema
+>;
+
+export const updateModifierGroupSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    minSelect: z.number().int().min(0).max(50).optional(),
+    maxSelect: z.number().int().min(1).max(50).optional(),
+    isActive: z.boolean().optional(),
+    position: z.number().int().min(0).max(10_000).optional(),
+  })
+  .refine(
+    (data) =>
+      data.minSelect === undefined ||
+      data.maxSelect === undefined ||
+      data.maxSelect >= data.minSelect,
+    {
+      message: "O máximo de escolhas deve ser maior ou igual ao mínimo",
+      path: ["maxSelect"],
+    },
+  );
+export type UpdateModifierGroupInput = z.infer<
+  typeof updateModifierGroupSchema
+>;
+
+export const createModifierSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  priceCents: priceCentsSchema.default(0),
+  isAvailable: z.boolean().default(true),
+  position: z.number().int().min(0).max(10_000).default(0),
+});
+export type CreateModifierInput = z.input<typeof createModifierSchema>;
+
+export const updateModifierSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  priceCents: priceCentsSchema.optional(),
+  isAvailable: z.boolean().optional(),
+  position: z.number().int().min(0).max(10_000).optional(),
+});
+export type UpdateModifierInput = z.infer<typeof updateModifierSchema>;
+
+export const setProductModifierGroupsSchema = z.object({
+  modifierGroupIds: z.array(idSchema).max(20),
+});
+export type SetProductModifierGroupsInput = z.infer<
+  typeof setProductModifierGroupsSchema
+>;
 
 // --- Pedidos -----------------------------------------------------------------
 export const orderStatusSchema = z.enum(ORDER_STATUSES);
 export const orderChannelSchema = z.enum(ORDER_CHANNELS);
+
+export const orderItemInputSchema = z.object({
+  productId: idSchema,
+  quantity: z.number().int().min(1).max(99),
+  notes: z.string().trim().max(200).nullish(),
+  modifierIds: z.array(idSchema).max(30).optional(),
+});
+export type OrderItemInput = z.input<typeof orderItemInputSchema>;
 
 export const createOrderSchema = z.object({
   channel: orderChannelSchema.default("COUNTER"),
   customerName: z.string().trim().max(80).nullish(),
   notes: z.string().trim().max(500).nullish(),
   items: z
-    .array(
-      z.object({
-        productId: idSchema,
-        quantity: z.number().int().min(1).max(99),
-        notes: z.string().trim().max(200).nullish(),
-      }),
-    )
+    .array(orderItemInputSchema)
     .min(1, "O pedido precisa de ao menos 1 item")
     .max(100),
 });
@@ -358,6 +428,13 @@ export const createStationSchema = z.object({
 });
 export type CreateStationInput = z.input<typeof createStationSchema>;
 
+export const updateStationSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  position: z.number().int().min(0).max(10_000).optional(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateStationInput = z.infer<typeof updateStationSchema>;
+
 export const createTeamMemberSchema = z.object({
   name: z.string().trim().min(2).max(120),
   email: z.email().trim().toLowerCase(),
@@ -433,17 +510,11 @@ export const totemCreateOrderSchema = z.object({
   notes: z.string().trim().max(300).nullish(),
   idempotencyKey: z.string().trim().min(8).max(128).optional(),
   items: z
-    .array(
-      z.object({
-        productId: idSchema,
-        quantity: z.number().int().min(1).max(99),
-        notes: z.string().trim().max(200).nullish(),
-      }),
-    )
+    .array(orderItemInputSchema)
     .min(1, "Adicione ao menos um item ao pedido")
     .max(50),
 });
-export type TotemCreateOrderInput = z.infer<typeof totemCreateOrderSchema>;
+export type TotemCreateOrderInput = z.input<typeof totemCreateOrderSchema>;
 
 export const kdsUpdateOrderStatusSchema = z.object({
   status: z.enum(["PREPARING", "READY", "DELIVERED"]),

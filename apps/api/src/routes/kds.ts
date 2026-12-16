@@ -9,43 +9,28 @@ import {
   station,
   tenant,
   terminal,
-  type DbOrTx,
-} from "@trono/database";
+} from '@trono/database';
 import {
-  ORDER_STATUS_LABELS,
-  canTransitionOrder,
   idSchema,
   kdsUpdateOrderStatusSchema,
   tenantRoom,
   type KdsOrderDTO,
   type KdsQueueDTO,
   type OrderDTO,
-} from "@trono/shared";
-import type { FastifyInstance } from "fastify";
-import { z } from "zod";
-import type { AppContext } from "../context.js";
-import { conflict, notFound } from "../errors.js";
-import { requireTerminalAuth } from "../guards.js";
-import { toOrderDTO } from "../mappers.js";
+} from '@trono/shared';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppContext } from '../context.js';
+import { notFound } from '../errors.js';
+import { requireTerminalAuth } from '../guards.js';
+import { OrderService } from '../services/orders.js';
 
 const paramsSchema = z.object({ id: idSchema });
 
-async function loadOrder(
-  db: DbOrTx,
-  tenantId: string,
-  orderId: string,
-): Promise<OrderDTO | null> {
-  const row = await db.query.order.findFirst({
-    where: and(eq(order.id, orderId), eq(order.tenantId, tenantId)),
-    with: { items: true },
-  });
-  return row ? toOrderDTO(row) : null;
-}
-
 export function registerKdsRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Fila ativa de preparo da Cozinha (KDS), filtrada pela praça do monitor quando configurada. */
-  app.get("/api/kds/orders", async (request): Promise<KdsQueueDTO> => {
-    const termCtx = await requireTerminalAuth(ctx, request, "KDS");
+  app.get('/api/kds/orders', async (request): Promise<KdsQueueDTO> => {
+    const termCtx = await requireTerminalAuth(ctx, request, 'KDS');
 
     const [[termRow], activeOrders, stationRows] = await Promise.all([
       ctx.db
@@ -68,7 +53,7 @@ export function registerKdsRoutes(app: FastifyInstance, ctx: AppContext) {
       ctx.db.query.order.findMany({
         where: and(
           eq(order.tenantId, termCtx.tenantId),
-          inArray(order.status, ["PENDING", "PREPARING", "READY"]),
+          inArray(order.status, ['PENDING', 'PREPARING', 'READY']),
         ),
         with: { items: true },
         orderBy: asc(order.createdAt),
@@ -80,7 +65,7 @@ export function registerKdsRoutes(app: FastifyInstance, ctx: AppContext) {
         .where(eq(station.tenantId, termCtx.tenantId)),
     ]);
 
-    if (!termRow) throw notFound("Terminal KDS não encontrado");
+    if (!termRow) throw notFound('Terminal KDS não encontrado');
 
     const stationNameById = new Map(stationRows.map((s) => [s.id, s.name]));
 
@@ -183,44 +168,19 @@ export function registerKdsRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   /** Avança o status de preparo de um pedido diretamente pelo monitor KDS. */
-  app.patch(
-    "/api/kds/orders/:id/status",
-    async (request): Promise<OrderDTO> => {
-      const termCtx = await requireTerminalAuth(ctx, request, "KDS");
-      const { id } = paramsSchema.parse(request.params);
-      const { status } = kdsUpdateOrderStatusSchema.parse(request.body);
+  app.patch('/api/kds/orders/:id/status', async (request): Promise<OrderDTO> => {
+    const termCtx = await requireTerminalAuth(ctx, request, 'KDS');
+    const { id } = paramsSchema.parse(request.params);
+    const { status } = kdsUpdateOrderStatusSchema.parse(request.body);
 
-      const dto = await ctx.db.transaction(async (tx) => {
-        const [current] = await tx
-          .select({ status: order.status })
-          .from(order)
-          .where(and(eq(order.id, id), eq(order.tenantId, termCtx.tenantId)))
-          .for("update");
-        if (!current) throw notFound("Pedido não encontrado");
+    const dto = await OrderService.transitionOrderStatus(ctx.db, {
+      tenantId: termCtx.tenantId,
+      orderId: id,
+      nextStatus: status,
+      touchTerminalId: termCtx.terminalId,
+    });
 
-        if (!canTransitionOrder(current.status, status)) {
-          throw conflict(
-            `Transição inválida: ${ORDER_STATUS_LABELS[current.status]} → ${ORDER_STATUS_LABELS[status]}`,
-          );
-        }
-
-        await tx
-          .update(order)
-          .set({ status })
-          .where(and(eq(order.id, id), eq(order.tenantId, termCtx.tenantId)));
-
-        await tx
-          .update(terminal)
-          .set({ lastSeenAt: new Date() })
-          .where(eq(terminal.id, termCtx.terminalId));
-
-        const result = await loadOrder(tx, termCtx.tenantId, id);
-        if (!result) throw notFound("Pedido não encontrado");
-        return result;
-      });
-
-      ctx.io.to(tenantRoom(termCtx.tenantId)).emit("order:updated", dto);
-      return dto;
-    },
-  );
+    ctx.io.to(tenantRoom(termCtx.tenantId)).emit('order:updated', dto);
+    return dto;
+  });
 }

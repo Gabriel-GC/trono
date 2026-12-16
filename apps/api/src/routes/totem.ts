@@ -4,14 +4,13 @@ import {
   category,
   eq,
   inArray,
-  order,
-  orderItem,
+  modifier,
+  modifierGroup,
   product,
-  sql,
+  productModifierGroup,
   tenant,
   terminal,
-  type DbOrTx,
-} from "@trono/database";
+} from '@trono/database';
 import {
   idSchema,
   tenantRoom,
@@ -19,34 +18,23 @@ import {
   type OrderChannel,
   type OrderDTO,
   type TotemMenuDTO,
-} from "@trono/shared";
-import type { FastifyInstance } from "fastify";
-import { z } from "zod";
-import type { AppContext } from "../context.js";
-import { HttpError, badRequest, conflict, notFound } from "../errors.js";
-import { requireTerminalAuth } from "../guards.js";
-import { toCategoryDTO, toOrderDTO, toProductDTO } from "../mappers.js";
+} from '@trono/shared';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { AppContext } from '../context.js';
+import { conflict, notFound } from '../errors.js';
+import { requireTerminalAuth } from '../guards.js';
+import { toCategoryDTO, toModifierGroupDTO, toProductDTO } from '../mappers.js';
+import { OrderService } from '../services/orders.js';
 
 const paramsSchema = z.object({ id: idSchema });
 
 const totemIdempotencyRedisKey = (tenantId: string, key: string) =>
   `trono:idemp:totem:${tenantId}:${key}`;
 
-async function loadOrder(
-  db: DbOrTx,
-  tenantId: string,
-  orderId: string,
-): Promise<OrderDTO | null> {
-  const row = await db.query.order.findFirst({
-    where: and(eq(order.id, orderId), eq(order.tenantId, tenantId)),
-    with: { items: true },
-  });
-  return row ? toOrderDTO(row) : null;
-}
-
 function resolveChannelFromLabel(tableOrLabel: string | null): OrderChannel {
-  if (tableOrLabel && /mesa/i.test(tableOrLabel)) return "TABLE";
-  return "KIOSK";
+  if (tableOrLabel && /mesa/i.test(tableOrLabel)) return 'TABLE';
+  return 'KIOSK';
 }
 
 function buildCustomerLabel(
@@ -60,11 +48,11 @@ function buildCustomerLabel(
 }
 
 export function registerTotemRoutes(app: FastifyInstance, ctx: AppContext) {
-  /** Cardápio completo do estabelecimento para o Totem / Tablet (`CONSUMER`). */
-  app.get("/api/totem/menu", async (request): Promise<TotemMenuDTO> => {
-    const termCtx = await requireTerminalAuth(ctx, request, "CONSUMER");
+  /** Cardápio completo do estabelecimento (com grupos de complementos) para o Totem / Tablet (`CONSUMER`). */
+  app.get('/api/totem/menu', async (request): Promise<TotemMenuDTO> => {
+    const termCtx = await requireTerminalAuth(ctx, request, 'CONSUMER');
 
-    const [[termRow], categoryRows, productRows] = await Promise.all([
+    const [[termRow], categoryRows, productRows, groupRows, modifierRows] = await Promise.all([
       ctx.db
         .select({
           terminal,
@@ -95,11 +83,48 @@ export function registerTotemRoutes(app: FastifyInstance, ctx: AppContext) {
         .from(product)
         .where(eq(product.tenantId, termCtx.tenantId))
         .orderBy(asc(product.position), asc(product.name)),
+      ctx.db
+        .select()
+        .from(modifierGroup)
+        .where(and(eq(modifierGroup.tenantId, termCtx.tenantId), eq(modifierGroup.isActive, true)))
+        .orderBy(asc(modifierGroup.position), asc(modifierGroup.name)),
+      ctx.db
+        .select()
+        .from(modifier)
+        .where(eq(modifier.tenantId, termCtx.tenantId))
+        .orderBy(asc(modifier.position), asc(modifier.name)),
     ]);
 
-    if (!termRow) throw notFound("Terminal não encontrado");
+    if (!termRow) throw notFound('Terminal não encontrado');
 
     const activeCategoryIds = new Set(categoryRows.map((c) => c.id));
+    const activeProducts = productRows.filter((p) => activeCategoryIds.has(p.categoryId));
+    const activeGroupIds = new Set(groupRows.map((g) => g.id));
+
+    const links =
+      activeProducts.length > 0
+        ? await ctx.db
+            .select()
+            .from(productModifierGroup)
+            .where(inArray(productModifierGroup.productId, activeProducts.map((p) => p.id)))
+            .orderBy(asc(productModifierGroup.position))
+        : [];
+
+    const groupIdsByProduct = new Map<string, string[]>();
+    for (const link of links) {
+      if (!activeGroupIds.has(link.modifierGroupId)) continue;
+      const list = groupIdsByProduct.get(link.productId) ?? [];
+      list.push(link.modifierGroupId);
+      groupIdsByProduct.set(link.productId, list);
+    }
+
+    const modifiersByGroup = new Map<string, (typeof modifierRows)[number][]>();
+    for (const mod of modifierRows) {
+      if (!activeGroupIds.has(mod.modifierGroupId)) continue;
+      const list = modifiersByGroup.get(mod.modifierGroupId) ?? [];
+      list.push(mod);
+      modifiersByGroup.set(mod.modifierGroupId, list);
+    }
 
     await ctx.db
       .update(terminal)
@@ -120,31 +145,27 @@ export function registerTotemRoutes(app: FastifyInstance, ctx: AppContext) {
         accessCode: termRow.terminal.accessCode,
       },
       categories: categoryRows.map(toCategoryDTO),
-      products: productRows
-        .filter((p) => activeCategoryIds.has(p.categoryId))
-        .map((p) => ({
-          ...toProductDTO(p),
-          stationId: p.stationId,
-        })),
+      products: activeProducts.map((p) => toProductDTO(p, groupIdsByProduct.get(p.id) ?? [])),
+      modifierGroups: groupRows.map((g) => toModifierGroupDTO(g, modifiersByGroup.get(g.id) ?? [])),
     };
   });
 
   /** Consulta o estado atual de um pedido recém-criado no Totem. */
-  app.get("/api/totem/orders/:id", async (request): Promise<OrderDTO> => {
-    const termCtx = await requireTerminalAuth(ctx, request, "CONSUMER");
+  app.get('/api/totem/orders/:id', async (request): Promise<OrderDTO> => {
+    const termCtx = await requireTerminalAuth(ctx, request, 'CONSUMER');
     const { id } = paramsSchema.parse(request.params);
-    const dto = await loadOrder(ctx.db, termCtx.tenantId, id);
-    if (!dto) throw notFound("Pedido não encontrado");
+    const dto = await OrderService.loadOrder(ctx.db, termCtx.tenantId, id);
+    if (!dto) throw notFound('Pedido não encontrado');
     return dto;
   });
 
   /**
    * Cria pedido a partir de um Totem / Tablet de mesa (`CONSUMER`).
-   * - Preços e disponibilidade sempre revalidados no servidor (`priceCents`).
+   * - Preços, complementos e disponibilidade sempre revalidados no servidor (`priceCents`).
    * - Idempotência via `idempotencyKey` no Redis evita pedidos duplicados.
    */
-  app.post("/api/totem/orders", async (request, reply): Promise<OrderDTO> => {
-    const termCtx = await requireTerminalAuth(ctx, request, "CONSUMER");
+  app.post('/api/totem/orders', async (request, reply): Promise<OrderDTO> => {
+    const termCtx = await requireTerminalAuth(ctx, request, 'CONSUMER');
     const input = totemCreateOrderSchema.parse(request.body);
 
     const idemKey = input.idempotencyKey
@@ -153,121 +174,35 @@ export function registerTotemRoutes(app: FastifyInstance, ctx: AppContext) {
 
     if (idemKey) {
       const existing = await ctx.redis.get(idemKey);
-      if (existing && existing !== "LOCK") {
-        const prevOrder = await loadOrder(ctx.db, termCtx.tenantId, existing);
+      if (existing && existing !== 'LOCK') {
+        const prevOrder = await OrderService.loadOrder(ctx.db, termCtx.tenantId, existing);
         if (prevOrder) return reply.status(200).send(prevOrder);
       }
-      if (existing === "LOCK") {
-        throw conflict(
-          "Este pedido já está sendo processado. Aguarde um instante.",
-        );
+      if (existing === 'LOCK') {
+        throw conflict('Este pedido já está sendo processado. Aguarde um instante.');
       }
-      const acquired = await ctx.redis.set(idemKey, "LOCK", "EX", 60, "NX");
+      const acquired = await ctx.redis.set(idemKey, 'LOCK', 'EX', 60, 'NX');
       if (!acquired) {
-        throw conflict(
-          "Este pedido já está sendo processado. Aguarde um instante.",
-        );
+        throw conflict('Este pedido já está sendo processado. Aguarde um instante.');
       }
     }
 
     try {
-      const dto = await ctx.db.transaction(async (tx) => {
-        const productIds = [...new Set(input.items.map((i) => i.productId))];
-        const products = await tx
-          .select({
-            id: product.id,
-            name: product.name,
-            priceCents: product.priceCents,
-            isAvailable: product.isAvailable,
-            categoryActive: category.isActive,
-          })
-          .from(product)
-          .innerJoin(category, eq(category.id, product.categoryId))
-          .where(
-            and(
-              eq(product.tenantId, termCtx.tenantId),
-              inArray(product.id, productIds),
-            ),
-          );
-
-        const byId = new Map(products.map((p) => [p.id, p]));
-        const unavailableNames: string[] = [];
-
-        const lines = input.items.map((item) => {
-          const p = byId.get(item.productId);
-          if (!p)
-            throw badRequest(
-              "Um dos itens selecionados não existe mais no cardápio",
-            );
-          if (!p.isAvailable || !p.categoryActive) {
-            unavailableNames.push(p.name);
-          }
-          return { ...item, product: p };
-        });
-
-        if (unavailableNames.length > 0) {
-          const uniqueNames = [...new Set(unavailableNames)];
-          throw new HttpError(
-            409,
-            "PRODUCT_UNAVAILABLE",
-            `Itens indisponíveis no momento: ${uniqueNames.join(", ")}. Remova-os do carrinho para continuar.`,
-          );
-        }
-
-        const totalCents = lines.reduce(
-          (sum, l) => sum + l.product.priceCents * l.quantity,
-          0,
-        );
-
-        const [seq] = await tx
-          .update(tenant)
-          .set({ orderSeq: sql`${tenant.orderSeq} + 1` })
-          .where(eq(tenant.id, termCtx.tenantId))
-          .returning({ value: tenant.orderSeq });
-        if (!seq) throw notFound("Estabelecimento não encontrado");
-
-        const [created] = await tx
-          .insert(order)
-          .values({
-            tenantId: termCtx.tenantId,
-            number: seq.value,
-            channel: resolveChannelFromLabel(termCtx.tableOrLabel),
-            customerName: buildCustomerLabel(
-              input.customerName,
-              termCtx.tableOrLabel,
-            ),
-            notes: input.notes?.trim() || null,
-            totalCents,
-          })
-          .returning({ id: order.id });
-        if (!created) throw new Error("Falha ao criar pedido");
-
-        await tx.insert(orderItem).values(
-          lines.map((l) => ({
-            orderId: created.id,
-            productId: l.product.id,
-            productName: l.product.name,
-            unitPriceCents: l.product.priceCents,
-            quantity: l.quantity,
-            notes: l.notes?.trim() || null,
-          })),
-        );
-
-        await tx
-          .update(terminal)
-          .set({ lastSeenAt: new Date() })
-          .where(eq(terminal.id, termCtx.terminalId));
-
-        const result = await loadOrder(tx, termCtx.tenantId, created.id);
-        if (!result) throw new Error("Pedido criado não encontrado");
-        return result;
+      const dto = await OrderService.createTenantOrder(ctx.db, {
+        tenantId: termCtx.tenantId,
+        channel: resolveChannelFromLabel(termCtx.tableOrLabel),
+        customerName: buildCustomerLabel(input.customerName, termCtx.tableOrLabel),
+        notes: input.notes ?? null,
+        items: input.items,
+        strictAvailabilityError: true,
+        touchTerminalId: termCtx.terminalId,
       });
 
       if (idemKey) {
-        await ctx.redis.set(idemKey, dto.id, "EX", 60 * 60 * 6);
+        await ctx.redis.set(idemKey, dto.id, 'EX', 60 * 60 * 6);
       }
 
-      ctx.io.to(tenantRoom(termCtx.tenantId)).emit("order:created", dto);
+      ctx.io.to(tenantRoom(termCtx.tenantId)).emit('order:created', dto);
       return reply.status(201).send(dto);
     } catch (err) {
       if (idemKey) {

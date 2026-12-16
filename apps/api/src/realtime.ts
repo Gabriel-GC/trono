@@ -39,6 +39,16 @@ export function emitTerminalRevoked(
   io.to(terminalRoom(terminalId)).emit('terminal:revoked', payload);
 }
 
+/** Notifica painéis do estabelecimento que a lista ou status de pareamento das telas mudou. */
+export function emitTerminalsChanged(io: TronoIo, tenantId: string) {
+  io.to(tenantRoom(tenantId)).emit('terminals:changed');
+}
+
+/** Notifica painéis do estabelecimento que a equipe de membros mudou. */
+export function emitMembersChanged(io: TronoIo, tenantId: string) {
+  io.to(tenantRoom(tenantId)).emit('members:changed');
+}
+
 /**
  * Cria o servidor Socket.io acoplado ao HTTP server do Fastify.
  *
@@ -155,8 +165,33 @@ export function registerRealtimeHandlers(ctx: AppContext) {
     socket.on('terminal:join', async (ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       if (principal.kind !== 'terminal') return reply({ ok: false, error: 'FORBIDDEN' });
-      await socket.join([terminalRoom(principal.terminalId), tenantRoom(principal.tenantId)]);
-      reply({ ok: true });
+
+      try {
+        const [row] = await ctx.db
+          .select({
+            isActive: terminal.isActive,
+            activeDeviceId: terminal.activeDeviceId,
+            tenantStatus: tenant.status,
+          })
+          .from(terminal)
+          .innerJoin(tenant, eq(tenant.id, terminal.tenantId))
+          .where(and(eq(terminal.id, principal.terminalId), eq(terminal.tenantId, principal.tenantId)))
+          .limit(1);
+
+        if (!row || !row.isActive) return reply({ ok: false, error: 'TERMINAL_INACTIVE' });
+        if (row.tenantStatus !== 'ACTIVE') return reply({ ok: false, error: 'TENANT_SUSPENDED' });
+
+        const redisDevice = await ctx.redis.get(terminalDeviceRedisKey(principal.terminalId));
+        const activeDevice = redisDevice ?? row.activeDeviceId;
+        if (!activeDevice || activeDevice !== principal.deviceId || row.activeDeviceId !== principal.deviceId) {
+          return reply({ ok: false, error: 'TERMINAL_SESSION_REVOKED' });
+        }
+
+        await socket.join([terminalRoom(principal.terminalId), tenantRoom(principal.tenantId)]);
+        reply({ ok: true });
+      } catch {
+        reply({ ok: false, error: 'INTERNAL_ERROR' });
+      }
     });
 
     socket.on('tenant:join', async (tenantId, ack) => {

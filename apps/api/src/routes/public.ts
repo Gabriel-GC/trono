@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.js';
 import { badRequest } from '../errors.js';
 import { toLeadDTO, toPlanDTO } from '../mappers.js';
+import { RateLimitService } from '../services/rate-limit.js';
 
 export function registerPublicRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Planos ativos ordenados + conteúdo estruturado do site institucional. */
@@ -42,6 +43,13 @@ export function registerPublicRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /** Captação pública de leads comerciais do site institucional. */
   app.post('/api/public/leads', async (request, reply): Promise<LeadDTO> => {
+    await RateLimitService.enforceRateLimit(ctx.redis, reply, {
+      bucket: 'public-leads',
+      identifier: request.ip || 'unknown',
+      max: 10,
+      windowSeconds: 600,
+      message: 'Recebemos muitas solicitações recentes deste endereço. Aguarde alguns minutos.',
+    });
     const input = createLeadSchema.parse(request.body);
 
     if (input.interestedPlanId) {

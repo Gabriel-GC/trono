@@ -69,6 +69,14 @@ export async function buildApp(env: Env) {
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   });
 
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+    reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+    return payload;
+  });
+
   registerErrorHandler(app);
   registerAuthRoutes(app, ctx);
   registerHealthRoutes(app, ctx);

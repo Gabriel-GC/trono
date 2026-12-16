@@ -43,7 +43,21 @@ export interface TenantDTO {
   planId: string | null;
   status: TenantStatus;
   statusReason: string | null;
+  document: string | null;
+  contactPhone: string | null;
   createdAt: string;
+}
+
+export interface TenantSettingsDTO {
+  tenant: TenantDTO;
+  planName: string | null;
+  planPriceCents: number | null;
+  hasKioskExitPin: boolean;
+  limits: {
+    maxDashboardUsers: number;
+    maxConsumerScreens: number;
+    maxKdsScreens: number;
+  };
 }
 
 /** Tenant + papel do usuário logado nele. */
@@ -133,6 +147,7 @@ export interface AuditLogDTO {
 
 export interface CategoryDTO {
   id: string;
+  stationId: string | null;
   name: string;
   position: number;
   isActive: boolean;
@@ -140,14 +155,39 @@ export interface CategoryDTO {
   updatedAt: string;
 }
 
+export interface ModifierDTO {
+  id: string;
+  modifierGroupId: string;
+  name: string;
+  priceCents: number;
+  isAvailable: boolean;
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModifierGroupDTO {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  isActive: boolean;
+  position: number;
+  modifiers: ModifierDTO[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ProductDTO {
   id: string;
   categoryId: string;
+  stationId: string | null;
   name: string;
   description: string | null;
   priceCents: number;
   isAvailable: boolean;
   position: number;
+  modifierGroupIds: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -474,6 +514,7 @@ export interface TotemMenuDTO {
   terminal: TerminalRuntimeInfoDTO;
   categories: CategoryDTO[];
   products: TotemProductDTO[];
+  modifierGroups: ModifierGroupDTO[];
 }
 
 export interface KdsOrderItemDTO {

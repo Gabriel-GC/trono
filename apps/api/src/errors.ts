@@ -22,6 +22,8 @@ export const unauthorized = (msg = 'Não autenticado') => new HttpError(401, 'UN
 export const forbidden = (msg = 'Sem permissão para esta ação', code = 'FORBIDDEN') => new HttpError(403, code, msg);
 export const notFound = (msg = 'Recurso não encontrado') => new HttpError(404, 'NOT_FOUND', msg);
 export const conflict = (msg: string) => new HttpError(409, 'CONFLICT', msg);
+export const tooManyRequests = (msg = 'Muitas tentativas em sequência. Aguarde alguns instantes e tente novamente.') =>
+  new HttpError(429, 'TOO_MANY_REQUESTS', msg);
 
 export const tenantSuspended = (status: TenantStatus, reason: string | null) =>
   new HttpError(

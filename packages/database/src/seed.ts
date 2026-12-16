@@ -33,10 +33,13 @@ import {
   account,
   category,
   membership,
+  modifier,
+  modifierGroup,
   order,
   orderItem,
   plan,
   product,
+  productModifierGroup,
   siteContent,
   station,
   tenant,
@@ -583,6 +586,91 @@ async function main() {
               .returning({ id: product.id, name: product.name, priceCents: product.priceCents });
             if (inserted) productsByName.set(inserted.name, inserted);
           }
+        }
+      }
+
+      // 8.1) Grupos de complementos / adicionais idempotentes no X-Burguer
+      const xBurguer = productsByName.get('X-Burguer');
+      if (xBurguer) {
+        const existingGroups = await tx
+          .select({ id: modifierGroup.id, name: modifierGroup.name })
+          .from(modifierGroup)
+          .where(eq(modifierGroup.tenantId, demoTenant.id));
+        const groupByName = new Map(existingGroups.map((g) => [g.name, g.id]));
+
+        const demoGroups: {
+          name: string;
+          minSelect: number;
+          maxSelect: number;
+          options: { name: string; priceCents: number }[];
+        }[] = [
+          {
+            name: 'Ponto da Carne',
+            minSelect: 1,
+            maxSelect: 1,
+            options: [
+              { name: 'Ao ponto', priceCents: 0 },
+              { name: 'Bem passado', priceCents: 0 },
+              { name: 'Mal passado', priceCents: 0 },
+            ],
+          },
+          {
+            name: 'Adicionais da Chapa',
+            minSelect: 0,
+            maxSelect: 3,
+            options: [
+              { name: 'Bacon crocante', priceCents: 450 },
+              { name: 'Queijo prato extra', priceCents: 350 },
+              { name: 'Ovo na chapa', priceCents: 300 },
+            ],
+          },
+        ];
+
+        for (const [gi, grp] of demoGroups.entries()) {
+          let groupId = groupByName.get(grp.name);
+          if (!groupId) {
+            const [createdGrp] = await tx
+              .insert(modifierGroup)
+              .values({
+                tenantId: demoTenant.id,
+                name: grp.name,
+                minSelect: grp.minSelect,
+                maxSelect: grp.maxSelect,
+                isActive: true,
+                position: gi,
+              })
+              .returning({ id: modifierGroup.id });
+            groupId = createdGrp?.id;
+          }
+          if (!groupId) continue;
+
+          const existingMods = await tx
+            .select({ id: modifier.id, name: modifier.name })
+            .from(modifier)
+            .where(eq(modifier.modifierGroupId, groupId));
+          const modByName = new Map(existingMods.map((m) => [m.name, m.id]));
+
+          for (const [mi, opt] of grp.options.entries()) {
+            if (!modByName.has(opt.name)) {
+              await tx.insert(modifier).values({
+                tenantId: demoTenant.id,
+                modifierGroupId: groupId,
+                name: opt.name,
+                priceCents: opt.priceCents,
+                isAvailable: true,
+                position: mi,
+              });
+            }
+          }
+
+          await tx
+            .insert(productModifierGroup)
+            .values({
+              productId: xBurguer.id,
+              modifierGroupId: groupId,
+              position: gi,
+            })
+            .onConflictDoNothing();
         }
       }
 

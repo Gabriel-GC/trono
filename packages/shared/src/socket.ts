@@ -30,6 +30,10 @@ export interface ServerToClientEvents {
   'order:updated': (order: OrderDTO) => void;
   /** Sinaliza que o cardápio mudou (cliente deve invalidar cache). */
   'menu:changed': () => void;
+  /** Sinaliza que a lista/estado de terminais do estabelecimento mudou. */
+  'terminals:changed': () => void;
+  /** Sinaliza que a equipe de membros do estabelecimento mudou. */
+  'members:changed': () => void;
   /** Emitido quando a TRONO suspende, bloqueia ou reativa um estabelecimento. */
   'tenant:status-changed': (event: TenantStatusChangedEvent) => void;
   /** Emitido quando outro dispositivo assume o terminal ou a tela é revogada. */

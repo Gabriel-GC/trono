@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Auth } from '../auth.js';
 import type { AppContext } from '../context.js';
 import { forbidden } from '../errors.js';
+import { RateLimitService } from '../services/rate-limit.js';
 
 function mountAuthHandler(app: FastifyInstance, ctx: AppContext, basePath: string, authInstance: Auth) {
   app.route({
@@ -14,6 +15,16 @@ function mountAuthHandler(app: FastifyInstance, ctx: AppContext, basePath: strin
           'O auto-cadastro público está desativado. Novas contas são provisionadas pela equipe TRONO.',
           'SELF_SIGNUP_DISABLED',
         );
+      }
+
+      if (request.method === 'POST' && pathname.startsWith(`${basePath}/sign-in`)) {
+        await RateLimitService.enforceRateLimit(ctx.redis, reply, {
+          bucket: `auth-signin:${basePath}`,
+          identifier: request.ip || 'unknown',
+          max: 20,
+          windowSeconds: 60,
+          message: 'Muitas tentativas de login. Aguarde 1 minuto antes de tentar novamente.',
+        });
       }
 
       const host = request.headers.host;

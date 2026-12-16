@@ -34,7 +34,7 @@ export { loadRootEnv } from './env.js';
 
 // Operadores do Drizzle reexportados para que os apps usem a MESMA instância
 // do drizzle-orm do pacote de banco (evita duplicidade de tipos).
-export { and, asc, count, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+export { and, asc, count, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 
 export type User = typeof user.$inferSelect;
 export type Session = typeof session.$inferSelect;

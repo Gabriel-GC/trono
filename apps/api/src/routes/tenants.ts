@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { account, and, asc, eq, membership, tenant, user } from '@trono/database';
+import { asc, eq, membership, plan, tenant, terminal } from '@trono/database';
 import {
   createTenantSchema,
   forceChangePasswordSchema,
+  getEffectiveTenantLimits,
   hasPlatformRole,
   idSchema,
   updateKioskExitPinSchema,
@@ -11,16 +11,19 @@ import {
   type MeDTO,
   type MyTenantDTO,
   type TenantDTO,
+  type TenantSettingsDTO,
 } from '@trono/shared';
-import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { hashPassword } from 'better-auth/crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.js';
-import { badRequest, forbidden, notFound } from '../errors.js';
+import { forbidden, notFound } from '../errors.js';
 import { requireActiveUser, requirePlatformRole, requireTenant } from '../guards.js';
 import { toTenantDTO } from '../mappers.js';
 import { emitTenantStatusChanged } from '../realtime.js';
 import { AuditService } from '../services/audit.js';
+import { CredentialService } from '../services/credentials.js';
+import { terminalDeviceRedisKey } from '../terminal-token.js';
 
 const paramsSchema = z.object({ id: idSchema });
 
@@ -65,58 +68,37 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
     };
   });
 
-  /** Troca de senha do usuário autenticado (obrigatória quando `mustChangePassword === true`). */
+  /** Troca de senha do usuário autenticado na Área do Cliente (`trono_client`). */
   app.post('/me/change-password', async (request) => {
     const dbUser = await requireActiveUser(ctx, request, 'client');
     const input = forceChangePasswordSchema.parse(request.body);
 
-    if (input.currentPassword === input.newPassword) {
-      throw badRequest('A nova senha deve ser diferente da senha atual');
-    }
+    await CredentialService.changeUserPassword(ctx.db, {
+      userId: dbUser.id,
+      email: dbUser.email,
+      scope: dbUser.scope,
+      wasForced: dbUser.mustChangePassword,
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+      ipAddress: request.ip,
+    });
 
-    const [cred] = await ctx.db
-      .select({ id: account.id, password: account.password })
-      .from(account)
-      .where(and(eq(account.userId, dbUser.id), eq(account.providerId, 'credential')))
-      .limit(1);
+    return { ok: true };
+  });
 
-    if (!cred?.password) {
-      throw badRequest('Conta sem senha local cadastrada');
-    }
+  /** Troca de senha do usuário autenticado no Backoffice Master (`trono_admin`). */
+  app.post('/api/admin/me/change-password', async (request) => {
+    const dbUser = await requireActiveUser(ctx, request, 'admin');
+    const input = forceChangePasswordSchema.parse(request.body);
 
-    const valid = await verifyPassword({ hash: cred.password, password: input.currentPassword });
-    if (!valid) {
-      throw badRequest('Senha atual incorreta');
-    }
-
-    const nextHash = await hashPassword(input.newPassword);
-
-    await ctx.db.transaction(async (tx) => {
-      const updated = await tx
-        .update(account)
-        .set({ password: nextHash })
-        .where(eq(account.id, cred.id))
-        .returning({ id: account.id });
-
-      if (updated.length === 0) {
-        await tx.insert(account).values({
-          id: randomUUID(),
-          accountId: dbUser.id,
-          providerId: 'credential',
-          userId: dbUser.id,
-          password: nextHash,
-        });
-      }
-
-      await tx.update(user).set({ mustChangePassword: false }).where(eq(user.id, dbUser.id));
-
-      await AuditService.recordAuditLog(tx, {
-        actorUserId: dbUser.id,
-        actorScope: dbUser.scope === 'PLATFORM' ? 'PLATFORM' : 'TENANT',
-        action: 'USER_PASSWORD_CHANGED',
-        metadataJson: { email: dbUser.email, wasForced: dbUser.mustChangePassword },
-        ipAddress: request.ip,
-      });
+    await CredentialService.changeUserPassword(ctx.db, {
+      userId: dbUser.id,
+      email: dbUser.email,
+      scope: dbUser.scope,
+      wasForced: dbUser.mustChangePassword,
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+      ipAddress: request.ip,
     });
 
     return { ok: true };
@@ -173,6 +155,27 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
     return toTenantDTO(t);
   });
 
+  /** Configurações completas do estabelecimento + plano e limites efetivos. */
+  app.get('/tenant/settings', async (request): Promise<TenantSettingsDTO> => {
+    const { tenantId } = await requireTenant(ctx, request, 'tenant:read');
+    const [t] = await ctx.db.select().from(tenant).where(eq(tenant.id, tenantId)).limit(1);
+    if (!t) throw notFound('Estabelecimento não encontrado');
+
+    const [p] = t.planId
+      ? await ctx.db.select().from(plan).where(eq(plan.id, t.planId)).limit(1)
+      : [undefined];
+
+    const limits = getEffectiveTenantLimits(t, p);
+
+    return {
+      tenant: toTenantDTO(t),
+      planName: p?.name ?? null,
+      planPriceCents: p?.priceCents ?? null,
+      hasKioskExitPin: Boolean(t.kioskExitPinHash),
+      limits,
+    };
+  });
+
   app.patch('/tenant', async (request): Promise<TenantDTO> => {
     const { tenantId, userId } = await requireTenant(ctx, request, 'tenant:update');
     const input = updateTenantSchema.parse(request.body);
@@ -226,13 +229,12 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
 
   // --- Base Plataforma TRONO -------------------------------------------------
   app.get('/api/platform/me', async (request) => {
-    const platform = await requirePlatformRole(ctx, request, [
+    return requirePlatformRole(ctx, request, [
       'TRONO_OWNER',
       'TRONO_ADMIN',
       'TRONO_SUPPORT',
       'TRONO_CONTENT',
     ]);
-    return platform;
   });
 
   app.patch('/api/platform/tenants/:id/status', async (request): Promise<TenantDTO> => {
@@ -241,13 +243,18 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
     const input = updateTenantStatusSchema.parse(request.body);
     const reason = input.status === 'ACTIVE' ? null : (input.statusReason ?? null);
 
-    const updated = await ctx.db.transaction(async (tx) => {
+    const { updated, terminalIdsToDrop } = await ctx.db.transaction(async (tx) => {
       const [t] = await tx
         .update(tenant)
         .set({ status: input.status, statusReason: reason })
         .where(eq(tenant.id, id))
         .returning();
       if (!t) throw notFound('Estabelecimento não encontrado');
+
+      const tenantTerminals =
+        input.status !== 'ACTIVE'
+          ? await tx.select({ id: terminal.id }).from(terminal).where(eq(terminal.tenantId, id))
+          : [];
 
       const action =
         input.status === 'BLOCKED'
@@ -264,8 +271,12 @@ export function registerTenantRoutes(app: FastifyInstance, ctx: AppContext) {
         metadataJson: { status: input.status, statusReason: reason },
         ipAddress: request.ip,
       });
-      return t;
+      return { updated: t, terminalIdsToDrop: tenantTerminals.map((term) => term.id) };
     });
+
+    if (input.status !== 'ACTIVE' && terminalIdsToDrop.length > 0) {
+      await ctx.redis.del(...terminalIdsToDrop.map(terminalDeviceRedisKey));
+    }
 
     emitTenantStatusChanged(ctx.io, updated.id, updated.status, updated.statusReason);
     return toTenantDTO(updated);

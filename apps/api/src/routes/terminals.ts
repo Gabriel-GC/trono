@@ -21,9 +21,10 @@ import type { AppContext } from '../context.js';
 import { HttpError, badRequest, forbidden, notFound, tenantSuspended, unauthorized } from '../errors.js';
 import { requireTenantRole, requireTerminalAuth } from '../guards.js';
 import { toTerminalDTO } from '../mappers.js';
-import { emitTerminalRevoked } from '../realtime.js';
+import { emitTerminalRevoked, emitTerminalsChanged } from '../realtime.js';
 import { AuditService } from '../services/audit.js';
 import { PlanLimitsService } from '../services/plan-limits.js';
+import { RateLimitService } from '../services/rate-limit.js';
 import { signTerminalToken, terminalDeviceRedisKey } from '../terminal-token.js';
 
 const paramsSchema = z.object({ id: idSchema });
@@ -45,7 +46,14 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
    * Grava `activeDeviceId` no PostgreSQL e no Redis e revoga via Socket.io
    * qualquer dispositivo que estivesse conectado anteriormente na mesma tela.
    */
-  app.post('/api/terminals/authenticate', async (request): Promise<TerminalAuthResponseDTO> => {
+  app.post('/api/terminals/authenticate', async (request, reply): Promise<TerminalAuthResponseDTO> => {
+    await RateLimitService.enforceRateLimit(ctx.redis, reply, {
+      bucket: 'terminal-auth',
+      identifier: request.ip || 'unknown',
+      max: 15,
+      windowSeconds: 60,
+      message: 'Muitas tentativas de pareamento. Aguarde 1 minuto antes de tentar novamente.',
+    });
     const input = authenticateTerminalSchema.parse(request.body);
 
     const [row] = await ctx.db
@@ -120,6 +128,8 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
       );
     }
 
+    emitTerminalsChanged(ctx.io, row.tenant.id);
+
     const token = signTerminalToken(
       {
         terminalId: row.terminal.id,
@@ -147,8 +157,15 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   /** Valida o PIN gerencial (`tenant.kioskExitPinHash`) para saída do modo Kiosk. */
-  app.post('/api/terminals/verify-exit-pin', async (request) => {
+  app.post('/api/terminals/verify-exit-pin', async (request, reply) => {
     const termCtx = await requireTerminalAuth(ctx, request, ['CONSUMER', 'KDS']);
+    await RateLimitService.enforceRateLimit(ctx.redis, reply, {
+      bucket: 'terminal-exit-pin',
+      identifier: termCtx.terminalId,
+      max: 10,
+      windowSeconds: 60,
+      message: 'Muitas tentativas de PIN incorreto. Aguarde 1 minuto antes de tentar novamente.',
+    });
     const input = verifyExitPinSchema.parse(request.body);
 
     const [t] = await ctx.db
@@ -331,6 +348,8 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
       return { row: t, stationName };
     });
 
+    emitTerminalsChanged(ctx.io, tenantId);
+
     return reply.status(201).send({
       screen: {
         ...toTerminalDTO(created.row),
@@ -412,6 +431,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
       }
     }
 
+    emitTerminalsChanged(ctx.io, tenantId);
     return toTerminalDTO(updated);
   });
 
@@ -430,6 +450,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
 
     await ctx.redis.del(terminalDeviceRedisKey(id));
     emitTerminalRevoked(ctx.io, tenantId, id, 'Dispositivo desvinculado pelo painel do estabelecimento');
+    emitTerminalsChanged(ctx.io, tenantId);
 
     await AuditService.recordAuditLog(ctx.db, {
       actorUserId: userId,
@@ -459,6 +480,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext) {
     if (deleted.activeDeviceId) {
       emitTerminalRevoked(ctx.io, tenantId, id, 'Terminal removido pelo painel do estabelecimento');
     }
+    emitTerminalsChanged(ctx.io, tenantId);
 
     await AuditService.recordAuditLog(ctx.db, {
       actorUserId: userId,
