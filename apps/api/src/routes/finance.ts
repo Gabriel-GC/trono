@@ -1,4 +1,15 @@
-import { and, category, desc, eq, inArray, order, orderItem, product, sql } from '@trono/database';
+import {
+  and,
+  category,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  order,
+  orderItem,
+  product,
+} from "@trono/database";
 import {
   ORDER_STATUS_LABELS,
   financeDateQuerySchema,
@@ -7,38 +18,44 @@ import {
   type FinanceSummaryDTO,
   type FinanceTopProductDTO,
   type OrderChannel,
-} from '@trono/shared';
-import type { FastifyInstance } from 'fastify';
-import type { AppContext } from '../context.js';
-import { badRequest } from '../errors.js';
-import { requireTenant } from '../guards.js';
+} from "@trono/shared";
+import type { FastifyInstance } from "fastify";
+import type { AppContext } from "../context.js";
+import { badRequest } from "../errors.js";
+import { requireTenant } from "../guards.js";
 
 const MAX_RANGE_DAYS = 366;
-const BRAZIL_TZ = 'America/Sao_Paulo';
+const BRAZIL_TZ = "America/Sao_Paulo";
 
-const CHANNEL_LABELS: Record<OrderChannel, string> = {
-  TABLE: 'Mesa',
-  COUNTER: 'Balcão',
-  KIOSK: 'Totem',
-  ONLINE: 'Online',
+const CHANNEL_LABELS: Partial<Record<OrderChannel, string>> = {
+  TABLE: "Mesa",
+  COUNTER: "Balcão",
+  KIOSK: "Totem",
+  DELIVERY: "Delivery",
 };
 
-function getBrazilDateParts(date: Date): { ymd: string; ddmm: string; hour: string } {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
+function getBrazilDateParts(input: Date | string): {
+  ymd: string;
+  ddmm: string;
+  hour: string;
+} {
+  const date = input instanceof Date ? input : new Date(input);
+  const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: BRAZIL_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    hourCycle: 'h23',
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
   });
   const parts = formatter.formatToParts(date);
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '00';
-  const year = get('year');
-  const month = get('month');
-  const day = get('day');
-  const rawHour = get('hour');
-  const hour = rawHour === '24' ? '00' : rawHour;
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
+  const rawHour = get("hour");
+  const hour = rawHour === "24" ? "00" : rawHour;
   return {
     ymd: `${year}-${month}-${day}`,
     ddmm: `${day}/${month}`,
@@ -46,12 +63,15 @@ function getBrazilDateParts(date: Date): { ymd: string; ddmm: string; hour: stri
   };
 }
 
-function resolveDateRange(rawFrom?: string, rawTo?: string): {
+function resolveDateRange(
+  rawFrom?: string,
+  rawTo?: string,
+): {
   from: string;
   to: string;
   fromDate: Date;
   toDate: Date;
-  granularity: 'hour' | 'day';
+  granularity: "hour" | "day";
 } {
   const todayYmd = getBrazilDateParts(new Date()).ymd;
   const from = rawFrom ?? todayYmd;
@@ -61,15 +81,19 @@ function resolveDateRange(rawFrom?: string, rawTo?: string): {
   const toDate = new Date(`${to}T23:59:59.999-03:00`);
 
   if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
-    throw badRequest('Datas inválidas. Utilize o formato YYYY-MM-DD.');
+    throw badRequest("Datas inválidas. Utilize o formato YYYY-MM-DD.");
   }
   if (fromDate > toDate) {
-    throw badRequest('A data inicial não pode ser maior que a data final.');
+    throw badRequest("A data inicial não pode ser maior que a data final.");
   }
 
-  const diffDays = Math.ceil((toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24));
+  const diffDays = Math.ceil(
+    (toDate.getTime() - fromDate.getTime()) / (1000 * 60 * 60 * 24),
+  );
   if (diffDays > MAX_RANGE_DAYS) {
-    throw badRequest(`O intervalo máximo permitido para consulta é de ${MAX_RANGE_DAYS} dias.`);
+    throw badRequest(
+      `O intervalo máximo permitido para consulta é de ${MAX_RANGE_DAYS} dias.`,
+    );
   }
 
   return {
@@ -77,16 +101,20 @@ function resolveDateRange(rawFrom?: string, rawTo?: string): {
     to,
     fromDate,
     toDate,
-    granularity: from === to ? 'hour' : 'day',
+    granularity: from === to ? "hour" : "day",
   };
 }
 
-function buildEmptySeries(from: string, to: string, granularity: 'hour' | 'day'): Map<string, FinanceSeriesPointDTO> {
+function buildEmptySeries(
+  from: string,
+  to: string,
+  granularity: "hour" | "day",
+): Map<string, FinanceSeriesPointDTO> {
   const map = new Map<string, FinanceSeriesPointDTO>();
 
-  if (granularity === 'hour') {
+  if (granularity === "hour") {
     for (let h = 0; h < 24; h++) {
-      const key = String(h).padStart(2, '0');
+      const key = String(h).padStart(2, "0");
       map.set(key, { key, label: `${key}h`, revenueCents: 0, ordersCount: 0 });
     }
     return map;
@@ -104,21 +132,24 @@ function buildEmptySeries(from: string, to: string, granularity: 'hour' | 'day')
 
 /** Protege células CSV contra CSV Formula Injection (`=`, `+`, `-`, `@`, `\t`, `\r`). */
 function escapeCsvCell(value: string | number | null | undefined): string {
-  const raw = value === null || value === undefined ? '' : String(value);
+  const raw = value === null || value === undefined ? "" : String(value);
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function formatCentsPtBr(cents: number): string {
-  return (cents / 100).toFixed(2).replace('.', ',');
+  return (cents / 100).toFixed(2).replace(".", ",");
 }
 
 export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Resumo financeiro consolidado do estabelecimento no período. */
-  app.get('/finance/summary', async (request): Promise<FinanceSummaryDTO> => {
-    const { tenantId } = await requireTenant(ctx, request, 'finance:read');
+  app.get("/finance/summary", async (request): Promise<FinanceSummaryDTO> => {
+    const { tenantId } = await requireTenant(ctx, request, "finance:read");
     const query = financeDateQuerySchema.parse(request.query);
-    const { from, to, fromDate, toDate, granularity } = resolveDateRange(query.from, query.to);
+    const { from, to, fromDate, toDate, granularity } = resolveDateRange(
+      query.from,
+      query.to,
+    );
 
     const orderRows = await ctx.db
       .select({
@@ -131,8 +162,8 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
       .where(
         and(
           eq(order.tenantId, tenantId),
-          sql`${order.createdAt} >= ${fromDate}`,
-          sql`${order.createdAt} <= ${toDate}`,
+          gte(order.createdAt, fromDate),
+          lte(order.createdAt, toDate),
         ),
       );
 
@@ -145,7 +176,7 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
     const seriesMap = buildEmptySeries(from, to, granularity);
 
     for (const row of orderRows) {
-      if (row.status === 'CANCELED') {
+      if (row.status === "CANCELED") {
         canceledOrdersCount += 1;
         canceledRevenueCents += row.totalCents;
         continue;
@@ -156,7 +187,7 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
       validOrderIds.push(row.id);
 
       const parts = getBrazilDateParts(row.createdAt);
-      const bucketKey = granularity === 'hour' ? parts.hour : parts.ymd;
+      const bucketKey = granularity === "hour" ? parts.hour : parts.ymd;
       const bucket = seriesMap.get(bucketKey);
       if (bucket) {
         bucket.revenueCents += row.totalCents;
@@ -165,10 +196,15 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
     }
 
     const averageTicketCents =
-      validOrdersCount > 0 ? Math.round(grossRevenueCents / validOrdersCount) : 0;
+      validOrdersCount > 0
+        ? Math.round(grossRevenueCents / validOrdersCount)
+        : 0;
 
     const categoryMap = new Map<string, FinanceCategoryMetricDTO>();
-    const productMap = new Map<string, { productName: string; quantitySold: number; revenueCents: number }>();
+    const productMap = new Map<
+      string,
+      { productName: string; quantitySold: number; revenueCents: number }
+    >();
 
     if (validOrderIds.length > 0) {
       const itemRows = await ctx.db
@@ -186,7 +222,7 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
       for (const item of itemRows) {
         const lineRevenue = item.unitPriceCents * item.quantity;
 
-        const catName = item.categoryName ?? 'Sem categoria';
+        const catName = item.categoryName ?? "Sem categoria";
         const catEntry = categoryMap.get(catName) ?? {
           categoryName: catName,
           revenueCents: 0,
@@ -212,12 +248,17 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
     );
 
     const topProducts: FinanceTopProductDTO[] = Array.from(productMap.values())
-      .sort((a, b) => b.revenueCents - a.revenueCents || b.quantitySold - a.quantitySold)
+      .sort(
+        (a, b) =>
+          b.revenueCents - a.revenueCents || b.quantitySold - a.quantitySold,
+      )
       .slice(0, 10)
       .map((p) => ({
         ...p,
         sharePercent:
-          grossRevenueCents > 0 ? Math.round((p.revenueCents / grossRevenueCents) * 1000) / 10 : 0,
+          grossRevenueCents > 0
+            ? Math.round((p.revenueCents / grossRevenueCents) * 1000) / 10
+            : 0,
       }));
 
     return {
@@ -236,25 +277,28 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   /** Exportação CSV UTF-8 (com BOM para Excel pt-BR e proteção contra Formula Injection). */
-  app.get('/finance/export.csv', async (request, reply) => {
-    const { tenantId } = await requireTenant(ctx, request, 'finance:read');
+  app.get("/finance/export.csv", async (request, reply) => {
+    const { tenantId } = await requireTenant(ctx, request, "finance:read");
     const query = financeDateQuerySchema.parse(request.query);
-    const { from, to, fromDate, toDate } = resolveDateRange(query.from, query.to);
+    const { from, to, fromDate, toDate } = resolveDateRange(
+      query.from,
+      query.to,
+    );
 
     const rows = await ctx.db.query.order.findMany({
       where: and(
         eq(order.tenantId, tenantId),
-        sql`${order.createdAt} >= ${fromDate}`,
-        sql`${order.createdAt} <= ${toDate}`,
+        gte(order.createdAt, fromDate),
+        lte(order.createdAt, toDate),
       ),
       with: { items: true },
       orderBy: desc(order.createdAt),
     });
 
-    const dtFormatter = new Intl.DateTimeFormat('pt-BR', {
+    const dtFormatter = new Intl.DateTimeFormat("pt-BR", {
       timeZone: BRAZIL_TZ,
-      dateStyle: 'short',
-      timeStyle: 'short',
+      dateStyle: "short",
+      timeStyle: "short",
     });
 
     let grossRevenueCents = 0;
@@ -262,53 +306,68 @@ export function registerFinanceRoutes(app: FastifyInstance, ctx: AppContext) {
     let canceledCount = 0;
 
     const header = [
-      'Pedido',
-      'Data/Hora',
-      'Status',
-      'Canal',
-      'Cliente',
-      'Itens',
-      'Total (R$)',
-      'Observações',
+      "Pedido",
+      "Data/Hora",
+      "Status",
+      "Canal",
+      "Cliente",
+      "Itens",
+      "Total (R$)",
+      "Observações",
     ].map(escapeCsvCell);
 
-    const lines: string[] = [header.join(';')];
+    const lines: string[] = [header.join(";")];
 
     for (const o of rows) {
-      if (o.status === 'CANCELED') {
+      if (o.status === "CANCELED") {
         canceledCount += 1;
       } else {
         validCount += 1;
         grossRevenueCents += o.totalCents;
       }
 
-      const itemsSummary = o.items.map((i) => `${i.quantity}x ${i.productName}`).join(' | ');
+      const itemsSummary = o.items
+        .map((i) => `${i.quantity}x ${i.productName}`)
+        .join(" | ");
+      const createdAtDate =
+        o.createdAt instanceof Date ? o.createdAt : new Date(o.createdAt);
       lines.push(
         [
           `#${o.number}`,
-          dtFormatter.format(o.createdAt),
+          dtFormatter.format(createdAtDate),
           ORDER_STATUS_LABELS[o.status],
           CHANNEL_LABELS[o.channel] ?? o.channel,
-          o.customerName ?? '',
+          o.customerName ?? "",
           itemsSummary,
           formatCentsPtBr(o.totalCents),
-          o.notes ?? '',
+          o.notes ?? "",
         ]
           .map(escapeCsvCell)
-          .join(';'),
+          .join(";"),
       );
     }
 
-    lines.push('');
-    lines.push(['Resumo do Período', `${from} a ${to}`].map(escapeCsvCell).join(';'));
-    lines.push(['Pedidos Válidos', validCount].map(escapeCsvCell).join(';'));
-    lines.push(['Pedidos Cancelados', canceledCount].map(escapeCsvCell).join(';'));
-    lines.push(['Faturamento Bruto (R$)', formatCentsPtBr(grossRevenueCents)].map(escapeCsvCell).join(';'));
+    lines.push("");
+    lines.push(
+      ["Resumo do Período", `${from} a ${to}`].map(escapeCsvCell).join(";"),
+    );
+    lines.push(["Pedidos Válidos", validCount].map(escapeCsvCell).join(";"));
+    lines.push(
+      ["Pedidos Cancelados", canceledCount].map(escapeCsvCell).join(";"),
+    );
+    lines.push(
+      ["Faturamento Bruto (R$)", formatCentsPtBr(grossRevenueCents)]
+        .map(escapeCsvCell)
+        .join(";"),
+    );
 
-    const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+    const csv = `\uFEFF${lines.join("\r\n")}\r\n`;
     return reply
-      .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', `attachment; filename="trono-financeiro-${from}-a-${to}.csv"`)
+      .header("content-type", "text/csv; charset=utf-8")
+      .header(
+        "content-disposition",
+        `attachment; filename="trono-financeiro-${from}-a-${to}.csv"`,
+      )
       .send(csv);
   });
 }

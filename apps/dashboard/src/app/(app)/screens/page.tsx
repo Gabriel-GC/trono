@@ -7,7 +7,7 @@ import {
   type StationDTO,
   type TerminalType,
 } from '@trono/shared';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { errorMessage } from '@/lib/api';
 import {
   useCreateScreen,
@@ -60,6 +60,7 @@ export default function ScreensPage() {
   const updateKioskPin = useUpdateKioskExitPin();
 
   const [filterType, setFilterType] = useState<'ALL' | TerminalType>('ALL');
+  const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editingScreen, setEditingScreen] = useState<ScreenDTO | null>(null);
   const [pairingInfo, setPairingInfo] = useState<{
@@ -73,9 +74,24 @@ export default function ScreensPage() {
   const [kioskPinMsg, setKioskPinMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const visibleScreens = useMemo(() => {
+    const all = summaryQuery.data?.screens ?? [];
+    const q = search.trim().toLowerCase();
+    return all.filter((s) => {
+      if (filterType !== 'ALL' && s.type !== filterType) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.accessCode.toLowerCase().includes(q) ||
+        (s.tableOrLabel ?? '').toLowerCase().includes(q) ||
+        (s.stationName ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [summaryQuery.data?.screens, filterType, search]);
+
   if (!canRead) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
         Seu perfil ({ROLE_LABELS[tenant.role]}) não possui permissão para gerenciar telas e terminais.
       </div>
     );
@@ -85,18 +101,25 @@ export default function ScreensPage() {
     return (
       <div className="space-y-4">
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="h-28 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
-          <div className="h-28 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
+          <div className="h-28 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />
+          <div className="h-28 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />
         </div>
-        <div className="h-64 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />
+        <div className="h-64 animate-pulse rounded-2xl bg-white ring-1 ring-slate-200" />
       </div>
     );
   }
 
   if (summaryQuery.isError) {
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
-        Erro ao carregar telas: {errorMessage(summaryQuery.error)}
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+        <p className="font-semibold">Erro ao carregar telas: {errorMessage(summaryQuery.error)}</p>
+        <button
+          type="button"
+          onClick={() => void summaryQuery.refetch()}
+          className="mt-3 rounded-xl bg-[#0B1320] px-4 py-2 text-xs font-bold text-[#C5A059]"
+        >
+          Tentar novamente
+        </button>
       </div>
     );
   }
@@ -106,9 +129,6 @@ export default function ScreensPage() {
   const kdsFull = limits.kds.active >= limits.kds.max;
   const bothFull = consumerFull && kdsFull;
   const hasDowngradeExceed = limits.consumer.exceeded || limits.kds.exceeded;
-
-  const visibleScreens =
-    filterType === 'ALL' ? screens : screens.filter((s) => s.type === filterType);
 
   async function handleCopy(key: string, value: string) {
     const ok = await copyText(value);
@@ -178,6 +198,7 @@ export default function ScreensPage() {
 
   return (
     <div className="space-y-6">
+      {/* Cabeçalho */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[#0B1320]">
@@ -188,21 +209,32 @@ export default function ScreensPage() {
           </p>
         </div>
 
-        {canManage && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={bothFull}
-            title={
-              bothFull
-                ? 'Limites de Totens e KDS do plano atingidos. Desative uma tela ou solicite upgrade.'
-                : 'Cadastrar nova tela'
-            }
-            onClick={() => setCreateOpen(true)}
-            className="rounded-lg bg-[#C5A059] px-4 py-2.5 text-sm font-bold text-[#0B1320] shadow-sm transition hover:bg-[#B08D47] disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={summaryQuery.isFetching}
+            onClick={() => void summaryQuery.refetch()}
+            className="rounded-xl border border-[#D0D5DD] bg-white px-3.5 py-2.5 text-xs font-bold text-[#0B1320] shadow-sm transition hover:border-[#C5A059] disabled:opacity-50"
           >
-            + Nova Tela
+            {summaryQuery.isFetching ? 'Atualizando...' : 'Atualizar'}
           </button>
-        )}
+
+          {canManage && (
+            <button
+              type="button"
+              disabled={bothFull}
+              title={
+                bothFull
+                  ? 'Limites de Totens e KDS do plano atingidos. Desative uma tela ou solicite upgrade.'
+                  : 'Cadastrar nova tela'
+              }
+              onClick={() => setCreateOpen(true)}
+              className="rounded-xl bg-[#C5A059] px-4 py-2.5 text-sm font-extrabold text-[#0B1320] shadow-sm transition hover:bg-[#B08D47] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              + Nova Tela
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Medidores do Plano */}
@@ -224,7 +256,7 @@ export default function ScreensPage() {
       </div>
 
       {hasDowngradeExceed && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <strong>Atenção ao limite do plano:</strong> há mais telas ativas do que o limite contratado atualmente.
           Nenhuma tela foi apagada automaticamente, mas novas criações ficam bloqueadas até desativar as telas extras ou fazer upgrade.
         </div>
@@ -232,7 +264,7 @@ export default function ScreensPage() {
 
       {banner && (
         <div
-          className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-sm ${
+          className={`flex items-center justify-between gap-4 rounded-2xl border px-4 py-3 text-sm ${
             banner.type === 'success'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
               : 'border-red-200 bg-red-50 text-red-700'
@@ -245,35 +277,45 @@ export default function ScreensPage() {
         </div>
       )}
 
-      {/* Abas de filtro */}
-      <div className="flex flex-wrap gap-2">
-        {[
-          { key: 'ALL', label: `Todas (${screens.length})` },
-          {
-            key: 'CONSUMER',
-            label: `Cliente-Final (${screens.filter((s) => s.type === 'CONSUMER').length})`,
-          },
-          { key: 'KDS', label: `Cozinha KDS (${screens.filter((s) => s.type === 'KDS').length})` },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setFilterType(tab.key as 'ALL' | TerminalType)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-              filterType === tab.key
-                ? 'bg-[#0B1320] text-[#C5A059]'
-                : 'border border-[#D0D5DD] bg-white text-[#475467] hover:border-[#C5A059]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Abas de filtro + busca rápida */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E4E7EC] bg-white p-3.5 shadow-sm">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: 'ALL', label: `Todas (${screens.length})` },
+            {
+              key: 'CONSUMER',
+              label: `Cliente-Final (${screens.filter((s) => s.type === 'CONSUMER').length})`,
+            },
+            { key: 'KDS', label: `Cozinha KDS (${screens.filter((s) => s.type === 'KDS').length})` },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setFilterType(tab.key as 'ALL' | TerminalType)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                filterType === tab.key
+                  ? 'bg-[#0B1320] text-[#C5A059]'
+                  : 'border border-[#D0D5DD] bg-white text-[#475467] hover:border-[#C5A059]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Buscar nome, código, mesa ou praça..."
+          className="w-full rounded-xl border border-[#D0D5DD] bg-[#F6F7F9] px-3.5 py-2 text-sm text-[#0B1320] outline-none focus:border-[#C5A059] focus:bg-white sm:w-64"
+        />
       </div>
 
       {/* Lista de Telas */}
       {visibleScreens.length === 0 ? (
-        <div className="rounded-xl border border-[#E4E7EC] bg-white p-10 text-center text-sm text-[#475467]">
-          Nenhuma tela cadastrada neste filtro ainda.
+        <div className="rounded-2xl border border-[#E4E7EC] bg-white p-10 text-center text-sm text-[#475467]">
+          Nenhuma tela encontrada neste filtro.
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -282,7 +324,7 @@ export default function ScreensPage() {
             return (
               <article
                 key={screen.id}
-                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm ${
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm transition hover:border-[#C5A059]/60 ${
                   screen.isActive ? 'border-[#E4E7EC]' : 'border-slate-200 opacity-70'
                 }`}
               >
@@ -332,7 +374,7 @@ export default function ScreensPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleCopy(`code-${screen.id}`, screen.accessCode)}
+                      onClick={() => void handleCopy(`code-${screen.id}`, screen.accessCode)}
                       className="font-bold text-[#B08D47] hover:underline"
                     >
                       {copiedKey === `code-${screen.id}` ? 'Copiado!' : 'Copiar código'}
@@ -355,14 +397,14 @@ export default function ScreensPage() {
                           accessCode: screen.accessCode,
                         })
                       }
-                      className="rounded-lg bg-[#0B1320] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#18263D]"
+                      className="rounded-xl bg-[#0B1320] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#18263D]"
                     >
                       Parear
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingScreen(screen)}
-                      className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
+                      className="rounded-xl border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
                     >
                       Editar / PIN
                     </button>
@@ -370,8 +412,8 @@ export default function ScreensPage() {
                       <button
                         type="button"
                         disabled={revokeScreen.isPending}
-                        onClick={() => handleRevoke(screen)}
-                        className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                        onClick={() => void handleRevoke(screen)}
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
                       >
                         Desvincular
                       </button>
@@ -379,16 +421,16 @@ export default function ScreensPage() {
                     <button
                       type="button"
                       disabled={updateScreen.isPending}
-                      onClick={() => handleToggleActive(screen)}
-                      className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
+                      onClick={() => void handleToggleActive(screen)}
+                      className="rounded-xl border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
                     >
                       {screen.isActive ? 'Desativar' : 'Reativar'}
                     </button>
                     <button
                       type="button"
                       disabled={deleteScreen.isPending}
-                      onClick={() => handleDelete(screen)}
-                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                      onClick={() => void handleDelete(screen)}
+                      className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
                     >
                       Excluir
                     </button>
@@ -432,12 +474,12 @@ export default function ScreensPage() {
                 value={kioskPin}
                 onChange={(e) => setKioskPin(e.target.value)}
                 placeholder="Novo PIN (ex.: 1234)"
-                className="flex-1 rounded-lg border border-[#23334D] bg-[#111C2E] px-3.5 py-2 text-sm font-mono text-white placeholder:text-slate-500 outline-none focus:border-[#C5A059]"
+                className="flex-1 rounded-xl border border-[#23334D] bg-[#111C2E] px-3.5 py-2 text-sm font-mono text-white placeholder:text-slate-500 outline-none focus:border-[#C5A059]"
               />
               <button
                 type="submit"
                 disabled={updateKioskPin.isPending}
-                className="rounded-lg bg-[#C5A059] px-4 py-2 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
+                className="rounded-xl bg-[#C5A059] px-4 py-2 text-sm font-extrabold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
               >
                 {updateKioskPin.isPending ? 'Salvando...' : 'Atualizar PIN'}
               </button>
@@ -539,14 +581,14 @@ export default function ScreensPage() {
                   ];
                   void handleCopy('pairing-all', lines.join('\n'));
                 }}
-                className="rounded-lg bg-[#C5A059] px-4 py-2 text-xs font-bold text-[#0B1320] hover:bg-[#B08D47]"
+                className="rounded-xl bg-[#C5A059] px-4 py-2 text-xs font-extrabold text-[#0B1320] hover:bg-[#B08D47]"
               >
                 {copiedKey === 'pairing-all' ? 'Dados copiados!' : 'Copiar instruções'}
               </button>
               <button
                 type="button"
                 onClick={() => setPairingInfo(null)}
-                className="rounded-lg border border-[#23334D] px-4 py-2 text-xs font-semibold text-slate-300 hover:border-[#C5A059]"
+                className="rounded-xl border border-[#23334D] px-4 py-2 text-xs font-semibold text-slate-300 hover:border-[#C5A059]"
               >
                 Fechar
               </button>
@@ -575,7 +617,7 @@ function LimitGaugeCard({
   const pct = max > 0 ? Math.min(100, Math.round((active / max) * 100)) : 100;
 
   return (
-    <div className="rounded-xl border border-[#E4E7EC] bg-white p-5 shadow-sm">
+    <div className="rounded-2xl border border-[#E4E7EC] bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-[#475467]">{title}</p>
@@ -674,7 +716,7 @@ function CreateScreenModal({
         </p>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             {error}
           </div>
         )}
@@ -722,7 +764,7 @@ function CreateScreenModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={type === 'CONSUMER' ? 'Ex.: Totem Entrada 03' : 'Ex.: Cozinha Bar'}
-              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+              className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
             />
           </div>
 
@@ -734,7 +776,7 @@ function CreateScreenModal({
                 value={tableOrLabel}
                 onChange={(e) => setTableOrLabel(e.target.value)}
                 placeholder="Ex.: Totem 03 ou Mesa 04"
-                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+                className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
               />
             </div>
           ) : (
@@ -743,7 +785,7 @@ function CreateScreenModal({
               <select
                 value={stationId}
                 onChange={(e) => setStationId(e.target.value)}
-                className="w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+                className="w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
               >
                 <option value="">Todas as praças</option>
                 {stations.map((st) => (
@@ -758,13 +800,13 @@ function CreateScreenModal({
                   value={newStationName}
                   onChange={(e) => setNewStationName(e.target.value)}
                   placeholder="Ou criar nova praça (ex.: Chapa, Bar)"
-                  className="flex-1 rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs outline-none focus:border-[#C5A059]"
+                  className="flex-1 rounded-xl border border-[#D0D5DD] px-3 py-1.5 text-xs outline-none focus:border-[#C5A059]"
                 />
                 <button
                   type="button"
                   disabled={createStation.isPending}
-                  onClick={handleQuickStation}
-                  className="rounded-lg border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
+                  onClick={() => void handleQuickStation()}
+                  className="rounded-xl border border-[#D0D5DD] px-3 py-1.5 text-xs font-semibold text-[#0B1320] hover:border-[#C5A059]"
                 >
                   + Praça
                 </button>
@@ -782,7 +824,7 @@ function CreateScreenModal({
                 value={accessCode}
                 onChange={(e) => setAccessCode(e.target.value.toUpperCase())}
                 placeholder="Automático se vazio"
-                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-sm uppercase outline-none focus:border-[#C5A059]"
+                className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 font-mono text-sm uppercase outline-none focus:border-[#C5A059]"
               />
             </div>
             <div>
@@ -794,7 +836,7 @@ function CreateScreenModal({
                 maxLength={12}
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-sm outline-none focus:border-[#C5A059]"
+                className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 font-mono text-sm outline-none focus:border-[#C5A059]"
               />
             </div>
           </div>
@@ -804,14 +846,14 @@ function CreateScreenModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
+            className="rounded-xl border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
           >
             Cancelar
           </button>
           <button
             type="submit"
             disabled={createScreen.isPending}
-            className="rounded-lg bg-[#C5A059] px-5 py-2 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
+            className="rounded-xl bg-[#C5A059] px-5 py-2 text-sm font-extrabold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
           >
             {createScreen.isPending ? 'Criando...' : 'Criar Tela'}
           </button>
@@ -867,7 +909,7 @@ function EditScreenModal({
       >
         <h2 className="text-lg font-extrabold text-[#0B1320]">Editar — {screen.accessCode}</h2>
         {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             {error}
           </div>
         )}
@@ -879,7 +921,7 @@ function EditScreenModal({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+              className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
             />
           </div>
           {screen.type === 'CONSUMER' ? (
@@ -889,7 +931,7 @@ function EditScreenModal({
                 type="text"
                 value={tableOrLabel}
                 onChange={(e) => setTableOrLabel(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+                className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
               />
             </div>
           ) : (
@@ -898,7 +940,7 @@ function EditScreenModal({
               <select
                 value={stationId}
                 onChange={(e) => setStationId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
+                className="mt-1 w-full rounded-xl border border-[#D0D5DD] bg-white px-3 py-2 text-sm outline-none focus:border-[#C5A059]"
               >
                 <option value="">Todas as praças</option>
                 {stations.map((st) => (
@@ -920,7 +962,7 @@ function EditScreenModal({
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               placeholder="Manter PIN atual"
-              className="mt-1 w-full rounded-lg border border-[#D0D5DD] px-3 py-2 font-mono text-sm outline-none focus:border-[#C5A059]"
+              className="mt-1 w-full rounded-xl border border-[#D0D5DD] px-3 py-2 font-mono text-sm outline-none focus:border-[#C5A059]"
             />
           </div>
         </div>
@@ -928,14 +970,14 @@ function EditScreenModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
+            className="rounded-xl border border-[#D0D5DD] px-4 py-2 text-sm font-semibold text-[#475467]"
           >
             Cancelar
           </button>
           <button
             type="submit"
             disabled={updateScreen.isPending}
-            className="rounded-lg bg-[#C5A059] px-4 py-2 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
+            className="rounded-xl bg-[#C5A059] px-4 py-2 text-sm font-extrabold text-[#0B1320] hover:bg-[#B08D47] disabled:opacity-60"
           >
             {updateScreen.isPending ? 'Salvando...' : 'Salvar'}
           </button>
