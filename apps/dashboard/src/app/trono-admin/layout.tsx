@@ -99,14 +99,14 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
           <div className="mt-6 flex flex-col gap-3">
             <Link
               href="/orders"
-              className="inline-flex justify-center rounded-lg bg-[#C5A059] px-4 py-2.5 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47]"
+              className="inline-flex justify-center rounded-xl bg-[#C5A059] px-4 py-2.5 text-sm font-bold text-[#0B1320] hover:bg-[#B08D47]"
             >
               Ir para o Painel do Estabelecimento
             </Link>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="inline-flex justify-center rounded-lg border border-[#23334D] px-4 py-2.5 text-sm font-semibold text-slate-300 hover:border-[#C5A059]"
+              onClick={() => void handleSignOut()}
+              className="inline-flex justify-center rounded-xl border border-[#23334D] px-4 py-2.5 text-sm font-semibold text-slate-300 hover:border-[#C5A059]"
             >
               Sair desta conta
             </button>
@@ -140,7 +140,7 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium transition ${
+                className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
                   active
                     ? 'border-l-2 border-[#C5A059] bg-[#18263D] text-[#C5A059]'
                     : 'text-slate-300 hover:bg-[#111C2E] hover:text-white'
@@ -158,7 +158,7 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="border-t border-[#23334D] p-4">
-          <div className="rounded-lg bg-[#111C2E] p-3">
+          <div className="rounded-xl bg-[#111C2E] p-3">
             <p className="truncate text-sm font-semibold text-white">{me.data.user.name}</p>
             <p className="truncate text-xs text-slate-400">{me.data.user.email}</p>
             <span className="mt-2 inline-block rounded bg-[#C5A059]/15 px-2 py-0.5 text-[11px] font-semibold text-[#C5A059]">
@@ -167,8 +167,8 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
           </div>
           <button
             type="button"
-            onClick={handleSignOut}
-            className="mt-3 w-full rounded-lg border border-[#23334D] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-[#C5A059] hover:text-[#C5A059]"
+            onClick={() => void handleSignOut()}
+            className="mt-3 w-full rounded-xl border border-[#23334D] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-[#C5A059] hover:text-[#C5A059]"
           >
             Sair do Master
           </button>
@@ -205,7 +205,7 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className={`flex items-center justify-between rounded-lg px-3.5 py-2.5 text-sm font-medium ${
+                    className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium ${
                       active ? 'bg-[#18263D] text-[#C5A059]' : 'text-slate-300 hover:bg-[#111C2E]'
                     }`}
                   >
@@ -222,8 +222,8 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
             <div className="border-t border-[#23334D] p-4">
               <button
                 type="button"
-                onClick={handleSignOut}
-                className="w-full rounded-lg border border-[#23334D] px-3 py-2 text-xs font-semibold text-slate-300"
+                onClick={() => void handleSignOut()}
+                className="w-full rounded-xl border border-[#23334D] px-3 py-2 text-xs font-semibold text-slate-300"
               >
                 Sair do Master
               </button>
@@ -239,7 +239,7 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg border border-[#D0D5DD] px-2.5 py-1.5 text-xs font-semibold text-[#0B1320] lg:hidden"
+              className="rounded-xl border border-[#D0D5DD] px-2.5 py-1.5 text-xs font-semibold text-[#0B1320] lg:hidden"
             >
               Menu
             </button>
@@ -253,7 +253,7 @@ function ProtectedAdminShell({ children }: { children: ReactNode }) {
               href="/"
               target="_blank"
               rel="noreferrer"
-              className="rounded-lg border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1320] transition hover:border-[#C5A059] hover:text-[#B08D47]"
+              className="rounded-xl border border-[#D0D5DD] bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1320] transition hover:border-[#C5A059] hover:text-[#B08D47]"
             >
               Ver Site Público ↗
             </a>

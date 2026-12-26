@@ -96,7 +96,7 @@ export function KioskExitPinModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           {error && (
             <div
               role="alert"

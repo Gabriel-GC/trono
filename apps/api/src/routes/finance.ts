@@ -31,7 +31,7 @@ const CHANNEL_LABELS: Partial<Record<OrderChannel, string>> = {
   TABLE: "Mesa",
   COUNTER: "Balcão",
   KIOSK: "Totem",
-  DELIVERY: "Delivery",
+  ONLINE: "Online",
 };
 
 function getBrazilDateParts(input: Date | string): {

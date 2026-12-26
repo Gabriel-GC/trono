@@ -37,7 +37,7 @@ function formatMoneyBRL(cents: number): string {
   }).format(cents / 100);
 }
 
-/** Gera chave de idempotência compatível com HTTP na LAN (sem depender só de crypto.randomUUID). */
+/** Gera chave de idempotência compatível com HTTP na LAN. */
 function generateIdempotencyKey(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -309,8 +309,9 @@ export default function TotemPage() {
       submitting ||
       cart.length === 0 ||
       unavailableInCart.length > 0
-    )
+    ) {
       return;
+    }
 
     setSubmitting(true);
     setCheckoutError(null);
@@ -346,7 +347,6 @@ export default function TotemPage() {
       if (lockInfo) {
         setLock(lockInfo);
       } else if (err instanceof ApiError && err.status === 409) {
-        // Produto esgotou entre a montagem do carrinho e o envio — recarrega cardápio preservando o carrinho
         setCheckoutError(errorMessage(err));
         idempotencyKeyRef.current = null;
         void fetchMenu(true);
@@ -406,7 +406,7 @@ export default function TotemPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F7F9] text-[#0B1320]">
-      {/* HEADER MODO KIOSK (isolado do painel administrativo) */}
+      {/* HEADER MODO KIOSK */}
       <header className="sticky top-0 z-30 border-b border-[#23334D] bg-[#0B1320] text-white shadow-md">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-3.5">
@@ -447,9 +447,9 @@ export default function TotemPage() {
 
             <button
               type="button"
-              onClick={toggleFullscreen}
+              onClick={() => void toggleFullscreen()}
               title={isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
-              className="hidden rounded-xl border border-[#23334D] bg-[#111C2E] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-[#C5A059] hover:text-[#C5A059] md:inline-flex"
+              className="hidden min-h-[40px] rounded-xl border border-[#23334D] bg-[#111C2E] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-[#C5A059] hover:text-[#C5A059] md:inline-flex md:items-center"
             >
               {isFullscreen ? "Janela" : "Tela cheia"}
             </button>
@@ -460,8 +460,7 @@ export default function TotemPage() {
               title="Sair do modo Kiosk (requer PIN do Gerente)"
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#23334D] bg-[#111C2E] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-[#C5A059] hover:text-[#C5A059]"
             >
-              <span aria-hidden="true">🔒</span>
-              <span className="hidden sm:inline">Gerente</span>
+              <span>Gerente</span>
             </button>
           </div>
         </div>
@@ -482,9 +481,7 @@ export default function TotemPage() {
       ) : (
         /* VITRINE DO CARDÁPIO + CARRINHO */
         <div className="mx-auto flex w-full max-w-[1440px] flex-1 gap-6 px-4 py-5 pb-28 sm:px-6 lg:pb-8">
-          {/* COLUNA PRINCIPAL: CATEGORIAS + PRODUTOS */}
           <section className="min-w-0 flex-1 space-y-5">
-            {/* Barra de Categorias Touch-First + Busca */}
             <div className="space-y-3 rounded-2xl border border-[#E4E7EC] bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-lg font-extrabold text-[#0B1320] sm:text-xl">
@@ -537,7 +534,6 @@ export default function TotemPage() {
               </div>
             </div>
 
-            {/* Estados de carregamento / erro / grid de produtos */}
             {loadingMenu ? (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -638,7 +634,7 @@ export default function TotemPage() {
             )}
           </section>
 
-          {/* CARRINHO FIXO LATERAL (Desktop / Tablet largo) */}
+          {/* CARRINHO FIXO LATERAL */}
           <aside className="hidden w-96 shrink-0 lg:block">
             <div className="sticky top-24 overflow-hidden rounded-2xl border border-[#E4E7EC] bg-white shadow-sm">
               <CartPanel
@@ -664,7 +660,7 @@ export default function TotemPage() {
                   invalidateIdempotencyKey();
                   setCart([]);
                 }}
-                onSubmit={handleSubmitOrder}
+                onSubmit={() => void handleSubmitOrder()}
               />
             </div>
           </aside>
@@ -729,7 +725,7 @@ export default function TotemPage() {
                 invalidateIdempotencyKey();
                 setCart([]);
               }}
-              onSubmit={handleSubmitOrder}
+              onSubmit={() => void handleSubmitOrder()}
             />
           </div>
         </div>
@@ -788,7 +784,7 @@ export default function TotemPage() {
                   onClick={() => setModalQty((q) => Math.max(1, q - 1))}
                   className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#D0D5DD] text-xl font-extrabold text-[#0B1320] active:scale-95"
                 >
-                  −
+                  -
                 </button>
                 <span className="w-10 text-center text-lg font-extrabold text-[#0B1320] tabular-nums">
                   {modalQty}
@@ -959,7 +955,7 @@ function CartPanel({
                         onClick={() => onUpdateQty(entry.key, -1)}
                         className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#D0D5DD] text-base font-extrabold text-[#0B1320] active:scale-95"
                       >
-                        −
+                        -
                       </button>
                       <span className="w-7 text-center text-sm font-extrabold tabular-nums">
                         {entry.quantity}
@@ -1013,7 +1009,6 @@ function CartPanel({
         )}
       </div>
 
-      {/* Rodapé com total e CTA de envio */}
       <div className="border-t border-[#E4E7EC] bg-[#F6F7F9] p-5">
         <div className="flex items-center justify-between">
           <span className="text-sm font-bold text-[#475467]">

@@ -71,7 +71,6 @@ export function TotemOrderTracker({
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 py-8 sm:px-6">
       <div className="overflow-hidden rounded-3xl border border-[#C5A059]/40 bg-[#111C2E] text-white shadow-2xl">
-        {/* Topo de destaque com senha/número do pedido */}
         <div
           className={`px-6 py-8 text-center sm:px-10 ${
             isCanceled
@@ -112,7 +111,6 @@ export function TotemOrderTracker({
           )}
         </div>
 
-        {/* Linha do tempo em tempo real */}
         <div className="p-6 sm:p-8">
           {isCanceled ? (
             <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-center">
@@ -165,7 +163,6 @@ export function TotemOrderTracker({
             </ol>
           )}
 
-          {/* Resumo dos itens confirmados no servidor */}
           <div className="mt-6 rounded-2xl border border-[#23334D] bg-[#0B1320] p-5">
             <div className="flex items-center justify-between border-b border-[#23334D] pb-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">

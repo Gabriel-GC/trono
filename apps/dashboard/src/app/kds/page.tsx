@@ -44,7 +44,7 @@ interface CanceledAlertItem {
   canceledAtIso: string;
 }
 
-const CHANNEL_LABELS: Record<OrderChannel, string> = {
+const CHANNEL_LABELS: Partial<Record<OrderChannel, string>> = {
   TABLE: "Mesa",
   COUNTER: "Balcão",
   KIOSK: "Totem",
@@ -290,7 +290,19 @@ export default function KdsPage() {
         token: session.token,
         body: { status: nextStatus },
       });
-      await fetchQueue({ silent: true, chimeOnNew: false });
+
+      setQueue((prev) => {
+        if (!prev) return prev;
+        const nextOrders =
+          nextStatus === "DELIVERED"
+            ? prev.orders.filter((item) => item.id !== order.id)
+            : prev.orders.map((item) =>
+                item.id === order.id ? { ...item, status: nextStatus } : item,
+              );
+        return { ...prev, orders: nextOrders };
+      });
+
+      void fetchQueue({ silent: true, chimeOnNew: false });
     } catch (err) {
       const lockInfo = getTerminalLockFromError(err);
       if (lockInfo) {
@@ -439,7 +451,7 @@ export default function KdsPage() {
             {/* Controle de Som */}
             <button
               type="button"
-              onClick={handleToggleSound}
+              onClick={() => void handleToggleSound()}
               className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                 soundEnabled && audioUnlocked
                   ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
@@ -448,7 +460,6 @@ export default function KdsPage() {
                     : "border-[#23334D] bg-[#111C2E] text-slate-400"
               }`}
             >
-              <span aria-hidden="true">{soundEnabled ? "🔔" : "🔕"}</span>
               <span>
                 {!soundEnabled
                   ? "Som Mudo"
@@ -470,7 +481,7 @@ export default function KdsPage() {
 
             <button
               type="button"
-              onClick={toggleFullscreen}
+              onClick={() => void toggleFullscreen()}
               className="hidden min-h-[38px] items-center rounded-xl border border-[#23334D] bg-[#111C2E] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#C5A059] hover:text-[#C5A059] md:inline-flex"
             >
               {isFullscreen ? "Janela" : "Tela cheia"}
@@ -482,7 +493,6 @@ export default function KdsPage() {
               title="Sair do modo Kiosk (requer PIN do Gerente)"
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#23334D] bg-[#111C2E] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#C5A059] hover:text-[#C5A059]"
             >
-              <span aria-hidden="true">🔒</span>
               <span>Gerente</span>
             </button>
           </div>
@@ -695,7 +705,6 @@ export default function KdsPage() {
                   className={`flex flex-col justify-between overflow-hidden rounded-2xl border-2 bg-[#111C2E] shadow-xl ${borderClass}`}
                 >
                   <div>
-                    {/* Topo do Card */}
                     <div className="flex items-start justify-between gap-3 border-b border-[#23334D] bg-[#0B1320] px-4 py-3.5">
                       <div>
                         <div className="flex items-center gap-2">
@@ -703,7 +712,7 @@ export default function KdsPage() {
                             #{String(order.number).padStart(4, "0")}
                           </span>
                           <span className="rounded bg-[#18263D] px-2 py-0.5 text-[11px] font-bold text-slate-200">
-                            {CHANNEL_LABELS[order.channel]}
+                            {CHANNEL_LABELS[order.channel] ?? order.channel}
                           </span>
                         </div>
                         {order.customerName && (
@@ -727,7 +736,6 @@ export default function KdsPage() {
                       </div>
                     </div>
 
-                    {/* Lista de Itens */}
                     <div className="p-4">
                       <ul className="divide-y divide-[#23334D]">
                         {order.items.map((item) => (
@@ -771,7 +779,6 @@ export default function KdsPage() {
                     </div>
                   </div>
 
-                  {/* Ação Principal */}
                   {transition && (
                     <div className="border-t border-[#23334D] bg-[#0B1320] p-3.5">
                       <button
